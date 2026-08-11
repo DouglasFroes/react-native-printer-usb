@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.util.Log
 import com.dantsu.escposprinter.EscPosCharsetEncoding
 import com.dantsu.escposprinter.EscPosPrinter
 import com.dantsu.escposprinter.connection.usb.UsbConnection
@@ -25,6 +26,35 @@ object DantSuEngine {
     private const val DEFAULT_CUT_FEED_MM = 20f
     private const val DEFAULT_CUT_FEED_MM_EXTRA = 30f
 
+    /**
+     * Abre a conexão USB, executa [block] e garante que a conexão é fechada em `finally`
+     * mesmo se [block] lançar (ex: EscPosConnectionException/EscPosParserException/etc do
+     * DantSu) — sem isso, uma impressão que falha deixa a interface USB presa e a próxima
+     * tentativa também falha.
+     */
+    private fun withConnection(
+        context: Context,
+        device: UsbDevice,
+        errorPrefix: String,
+        block: (UsbConnection) -> WritableMap
+    ): WritableMap {
+        val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+        val connection = UsbConnection(usbManager, device)
+        return try {
+            connection.connect()
+            block(connection)
+        } catch (e: Exception) {
+            Logger.logError(context, TAG, "$errorPrefix via DantSu", e)
+            UsbConnectionHelper.createErrorResponse("$errorPrefix (dantsu): ${e.localizedMessage}")
+        } finally {
+            try {
+                connection.disconnect()
+            } catch (e: Exception) {
+                Log.w(TAG, "Erro ao desconectar impressora (dantsu)", e)
+            }
+        }
+    }
+
     private fun buildEncoding(options: ReadableMap): EscPosCharsetEncoding {
         if (!options.hasKey("codepage")) {
             return EscPosCharsetEncoding("UTF-8", 0)
@@ -34,11 +64,7 @@ object DantSuEngine {
         return EscPosCharsetEncoding(charsetName, codepage)
     }
 
-    private fun buildPrinter(context: Context, options: ReadableMap, device: UsbDevice): EscPosPrinter {
-        val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-        val connection = UsbConnection(usbManager, device)
-        connection.connect()
-
+    private fun buildPrinter(connection: UsbConnection, options: ReadableMap): EscPosPrinter {
         val dpi = if (options.hasKey("printerDpi")) options.getInt("printerDpi") else DEFAULT_DPI
         val widthMm = if (options.hasKey("printerWidthMm")) options.getDouble("printerWidthMm").toFloat() else DEFAULT_WIDTH_MM
         val charsPerLine = if (options.hasKey("printerCharsPerLine")) options.getInt("printerCharsPerLine") else DEFAULT_CHARS_PER_LINE
@@ -71,8 +97,8 @@ object DantSuEngine {
     private fun escapeMarkup(text: String): String = text.replace("<", "&lt;").replace(">", "&gt;")
 
     fun printText(context: Context, options: ReadableMap, device: UsbDevice): WritableMap {
-        return try {
-            val printer = buildPrinter(context, options, device)
+        return withConnection(context, device, "Erro ao imprimir texto") { connection ->
+            val printer = buildPrinter(connection, options)
             val text = options.getString("text") ?: ""
             val align = if (options.hasKey("align")) options.getString("align") else null
             val size = if (options.hasKey("size")) options.getInt("size") else null
@@ -92,72 +118,49 @@ object DantSuEngine {
             } else {
                 printer.printFormattedText(formatted)
             }
-            printer.disconnectPrinter()
             UsbConnectionHelper.createSuccessResponse("Texto impresso com sucesso (dantsu)")
-        } catch (e: Exception) {
-            Logger.logError(context, TAG, "Erro ao imprimir texto via DantSu", e)
-            UsbConnectionHelper.createErrorResponse("Erro ao imprimir (dantsu): ${e.localizedMessage}")
         }
     }
 
     fun cut(context: Context, tailingLine: Boolean, device: UsbDevice): WritableMap {
-        return try {
-            val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-            val connection = UsbConnection(usbManager, device)
-            connection.connect()
+        return withConnection(context, device, "Erro ao cortar") { connection ->
             val printer = EscPosPrinter(connection, DEFAULT_DPI, DEFAULT_WIDTH_MM, DEFAULT_CHARS_PER_LINE)
             val feed = if (tailingLine) DEFAULT_CUT_FEED_MM_EXTRA else DEFAULT_CUT_FEED_MM
             printer.printFormattedTextAndCut("", feed)
-            printer.disconnectPrinter()
             UsbConnectionHelper.createSuccessResponse("Corte realizado com sucesso (dantsu)")
-        } catch (e: Exception) {
-            Logger.logError(context, TAG, "Erro ao cortar via DantSu", e)
-            UsbConnectionHelper.createErrorResponse("Erro ao cortar (dantsu): ${e.localizedMessage}")
         }
     }
 
     fun printBarcode(context: Context, options: ReadableMap, device: UsbDevice): WritableMap {
-        return try {
-            val printer = buildPrinter(context, options, device)
+        return withConnection(context, device, "Erro ao imprimir código de barras") { connection ->
+            val printer = buildPrinter(connection, options)
             val text = options.getString("text") ?: ""
             val height = if (options.hasKey("height")) options.getDouble("height") else 100.0
             val formatted = "[C]<barcode type='code128' height='${height.toInt()}'>${escapeMarkup(text)}</barcode>\n"
             printer.printFormattedText(formatted)
-            printer.disconnectPrinter()
             UsbConnectionHelper.createSuccessResponse("Código de barras impresso com sucesso (dantsu)")
-        } catch (e: Exception) {
-            Logger.logError(context, TAG, "Erro ao imprimir código de barras via DantSu", e)
-            UsbConnectionHelper.createErrorResponse("Erro ao imprimir código de barras (dantsu): ${e.localizedMessage}")
         }
     }
 
     fun printQrCode(context: Context, options: ReadableMap, device: UsbDevice): WritableMap {
-        return try {
-            val printer = buildPrinter(context, options, device)
+        return withConnection(context, device, "Erro ao imprimir QR Code") { connection ->
+            val printer = buildPrinter(connection, options)
             val text = options.getString("text") ?: ""
             val size = if (options.hasKey("size")) options.getDouble("size") else 6.0
             val align = if (options.hasKey("align")) options.getString("align") else null
             val formatted = "${alignTag(align)}<qrcode size='${size.toInt()}'>${escapeMarkup(text)}</qrcode>\n"
             printer.printFormattedText(formatted)
-            printer.disconnectPrinter()
             UsbConnectionHelper.createSuccessResponse("QR Code impresso com sucesso (dantsu)")
-        } catch (e: Exception) {
-            Logger.logError(context, TAG, "Erro ao imprimir QR Code via DantSu", e)
-            UsbConnectionHelper.createErrorResponse("Erro ao imprimir QR Code (dantsu): ${e.localizedMessage}")
         }
     }
 
     fun printBitmap(context: Context, options: ReadableMap, device: UsbDevice, bitmap: Bitmap, align: String?): WritableMap {
-        return try {
-            val printer = buildPrinter(context, options, device)
+        return withConnection(context, device, "Erro ao imprimir imagem") { connection ->
+            val printer = buildPrinter(connection, options)
             val hex = PrinterTextParserImg.bitmapToHexadecimalString(printer, bitmap)
             val formatted = "${alignTag(align)}<img>$hex</img>\n"
             printer.printFormattedText(formatted)
-            printer.disconnectPrinter()
             UsbConnectionHelper.createSuccessResponse("Imagem impressa com sucesso (dantsu)")
-        } catch (e: Exception) {
-            Logger.logError(context, TAG, "Erro ao imprimir imagem via DantSu", e)
-            UsbConnectionHelper.createErrorResponse("Erro ao imprimir imagem (dantsu): ${e.localizedMessage}")
         }
     }
 }
