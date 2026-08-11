@@ -67,6 +67,7 @@ android {
 repositories {
   mavenCentral()
   google()
+  maven { url 'https://jitpack.io' }
 }
 
 def kotlin_version = getExtOrDefault("kotlinVersion")
@@ -74,6 +75,8 @@ def kotlin_version = getExtOrDefault("kotlinVersion")
 dependencies {
   implementation "com.facebook.react:react-android"
   implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
+  // Motor de impressao alternativo (opcional, selecionavel via parametro "engine": 'dantsu')
+  implementation "com.github.DantSu:ESCPOS-ThermalPrinter-Android:3.3.0"
 }
 
 react {

@@ -10,6 +10,9 @@ object UsbPrinterTextHelper {
     private const val TAG = "UsbPrinterTextHelper"
 
     fun printText(context: Context, options: ReadableMap, device: UsbDevice): WritableMap {
+        val engine = if (options.hasKey("engine")) options.getString("engine") else "custom"
+        if (engine == "dantsu") return DantSuEngine.printText(context, options, device)
+
         val text = options.getString("text") ?: ""
         val size = if (options.hasKey("size")) options.getInt("size") else null
         val align = if (options.hasKey("align")) options.getString("align") else null

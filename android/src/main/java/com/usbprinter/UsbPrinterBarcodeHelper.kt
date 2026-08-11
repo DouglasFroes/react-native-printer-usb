@@ -10,6 +10,9 @@ object UsbPrinterBarcodeHelper {
     private const val TAG = "UsbPrinterBarcodeHelper"
 
     fun printBarcode(context: Context, options: ReadableMap, device: UsbDevice): WritableMap {
+        val engine = if (options.hasKey("engine")) options.getString("engine") else "custom"
+        if (engine == "dantsu") return DantSuEngine.printBarcode(context, options, device)
+
         val text = options.getString("text") ?: ""
         val width = if (options.hasKey("width")) options.getDouble("width") else 2.0
         val height = if (options.hasKey("height")) options.getDouble("height") else 100.0

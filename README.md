@@ -77,6 +77,54 @@ await printText({
 Check your printer's manual for the codepage it supports — for Brazilian ESC/POS
 printers (Gertec, Bematech, Elgin, Daruma, etc.) this is usually `CP850` or `PC860`.
 
+### Printing engine: `custom` vs `dantsu`
+
+By default every print function builds and sends ESC/POS commands written and maintained
+in this library (`engine: 'custom'`). You can opt into a second, third-party engine —
+[DantSu/ESCPOS-ThermalPrinter-Android](https://github.com/DantSu/ESCPOS-ThermalPrinter-Android),
+a widely used, battle-tested Android ESC/POS library — per call, by passing
+`engine: 'dantsu'`. Both engines return the same `PrinterResult` shape, so switching is a
+one-line change.
+
+```js
+import { printText, printCut, codepages } from 'react-native-printer-usb';
+
+await printText({
+  text: 'Olá, mundo! Çãõé',
+  productId,
+  codepage: codepages.CP850,
+  engine: 'dantsu',
+  // Geometry of the paper roll — only read when engine: 'dantsu'.
+  printerDpi: 203, // default
+  printerWidthMm: 48, // default (58mm roll printable width); use ~72 for 80mm rolls
+  printerCharsPerLine: 32, // default; use ~48 for 80mm rolls
+});
+
+await printCut(true, true, productId, 'dantsu');
+```
+
+`engine: 'dantsu'` is supported by `printText`, `printCut`, `barCode`, `qrCode`,
+`printImageBase64`, `printImageUri`, and `printHtml`. `sendRawData`, `reset`,
+`getErrorLogs`, and `clearErrorLogs` don't have a formatting engine to choose (raw
+bytes and hardware-level commands bypass both engines) and always use the same
+implementation regardless of `engine`.
+
+When to use which:
+- **`custom`** (default): fine-grained byte-level control, includes the fixes from this
+  library's own bug history (real codepage encoding, correct size/cut/CODE128 commands).
+- **`dantsu`**: a more field-tested third-party engine — worth trying if `custom` still
+  misbehaves on a specific printer model.
+
+Known difference: `size` accepts a continuous 1-8x multiplier on `custom` (via the ESC/POS
+`GS !` command), but `dantsu` only exposes named presets through its markup syntax, capped
+at 7x — requesting 8 on `dantsu` is clamped to 7x.
+
+The `dantsu` engine adds a JitPack dependency, resolved via this library's own
+`android/build.gradle`. If your app's `settings.gradle` centralizes repositories with
+`dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS) }`,
+add `maven { url 'https://jitpack.io' }` to that root block too, or the dependency won't
+resolve.
+
 ### Print Image (Base64 or URL)
 ```js
 import { printImageBase64, printImageUri } from 'react-native-printer-usb';
@@ -118,6 +166,7 @@ await sendRawData({
 ```js
 import { printCut, reset } from 'react-native-printer-usb';
 await printCut(true, true, productId); // cut, beep, productId
+await printCut(true, true, productId, 'dantsu'); // optional 4th arg: engine
 await reset(productId);
 ```
 
@@ -156,6 +205,10 @@ const success = await clearErrorLogs();
 | imageUri       | string    | Image URL (for printImageUri)                |
 | html           | string    | HTML string (for printHtml)                  |
 | htmlHeight     | number    | Height in px for HTML print (optional)       |
+| engine         | string    | 'custom' (default) or 'dantsu'; see "Printing engine" above |
+| printerDpi     | number    | Only used when engine: 'dantsu'. Default 203 |
+| printerWidthMm | number    | Only used when engine: 'dantsu'. Default 48  |
+| printerCharsPerLine | number | Only used when engine: 'dantsu'. Default 32 |
 
 ## Example App
 

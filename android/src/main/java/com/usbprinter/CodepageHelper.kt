@@ -31,6 +31,13 @@ object CodepageHelper {
     }
 
     /**
+     * Nome do Charset Java/Android correspondente a uma página de código ESC t,
+     * ou null se a página for desconhecida. Reaproveitado por outros motores de
+     * impressão (ex: DantSuEngine) para não duplicar esta tabela.
+     */
+    fun charsetNameFor(codepage: Int): String? = CODEPAGE_CHARSETS[codepage]
+
+    /**
      * Codifica o texto usando o charset correspondente à página de código informada.
      * Cai para ISO-8859-1 se a página for desconhecida ou não suportada pelo dispositivo.
      */

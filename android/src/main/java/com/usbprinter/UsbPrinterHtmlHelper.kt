@@ -78,7 +78,7 @@ object UsbPrinterHtmlHelper {
         val bitmap = bitmapHolder[0]
         if (bitmap != null) {
             Log.d(TAG, "HTML rendered successfully, printing")
-            return UsbPrinterImageHelper.printBitmap(context, bitmap, device, align)
+            return UsbPrinterImageHelper.printBitmap(context, options, bitmap, device, align)
         } else {
             Log.e(TAG, "Failed to render HTML to bitmap")
             result.putBoolean("success", false)

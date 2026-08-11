@@ -1,12 +1,34 @@
 import type { TurboModule } from 'react-native';
 import { TurboModuleRegistry } from 'react-native';
 
-export interface PrintTextOptions {
+/**
+ * Motor de impressão usado para montar e enviar os comandos ESC/POS.
+ * - 'custom' (padrão): comandos ESC/POS escritos e mantidos nesta lib.
+ * - 'dantsu': delega para a lib DantSu/ESCPOS-ThermalPrinter-Android, uma opção
+ *   de terceiros mais testada em campo, útil se `custom` não funcionar bem na
+ *   sua impressora. Exige os parâmetros `printerDpi`/`printerWidthMm`/`printerCharsPerLine`
+ *   para descrever a geometria da bobina; veja o README para detalhes e limitações
+ *   (ex: `size` só tem 7 níveis em vez de 8 nesse motor).
+ */
+export type PrinterEngine = 'custom' | 'dantsu';
+
+export interface DantsuEngineOptions {
+  engine?: PrinterEngine;
+  /** Usado apenas quando engine: 'dantsu'. Padrão: 203. */
+  printerDpi?: number;
+  /** Usado apenas quando engine: 'dantsu'. Padrão: 48 (impressoras de bobina 58mm). */
+  printerWidthMm?: number;
+  /** Usado apenas quando engine: 'dantsu'. Padrão: 32. */
+  printerCharsPerLine?: number;
+}
+
+export interface PrintTextOptions extends DantsuEngineOptions {
   text: string;
   productId: number;
   /**
    * Multiplicador de tamanho do texto (largura e altura), de 1 (normal) a 8 (máximo).
    * 8x é o teto real do comando ESC/POS `GS !`; valores maiores são limitados a 8.
+   * No motor `dantsu`, o teto é 7 (ver `PrinterEngine`).
    */
   size?: number;
   align?: 'left' | 'center' | 'right';
@@ -40,35 +62,35 @@ export interface PrinterResult {
   message?: string;
 }
 
-export interface BarCodeOptions {
+export interface BarCodeOptions extends DantsuEngineOptions {
   text: string;
   width?: number;
   height?: number;
   productId: number;
 }
 
-export interface QrCodeOptions {
+export interface QrCodeOptions extends DantsuEngineOptions {
   text: string;
   size?: number;
   align?: 'left' | 'center' | 'right';
   productId: number;
 }
 
-export interface PrintImageBase64Options {
+export interface PrintImageBase64Options extends DantsuEngineOptions {
   base64Image: string;
   align?: 'left' | 'center' | 'right';
   pageWidth?: number;
   productId: number;
 }
 
-export interface PrintImageUriOptions {
+export interface PrintImageUriOptions extends DantsuEngineOptions {
   imageUri: string;
   align?: 'left' | 'center' | 'right';
   pageWidth?: number;
   productId: number;
 }
 
-export interface PrintHtmlOptions {
+export interface PrintHtmlOptions extends DantsuEngineOptions {
   html: string;
   align?: 'left' | 'center' | 'right';
   pageWidth?: number;
@@ -82,7 +104,8 @@ export interface Spec extends TurboModule {
   printCut(
     tailingLine: boolean,
     beep: boolean,
-    productId: number
+    productId: number,
+    engine?: PrinterEngine
   ): Promise<PrinterResult>;
   barCode(options: BarCodeOptions): Promise<PrinterResult>;
   qrCode(options: QrCodeOptions): Promise<PrinterResult>;

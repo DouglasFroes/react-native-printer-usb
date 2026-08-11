@@ -8,8 +8,12 @@ import com.facebook.react.bridge.WritableMap
 object UsbPrinterCutHelper {
     private const val TAG = "UsbPrinterCutHelper"
 
-    fun printCut(context: Context, tailingLine: Boolean, beep: Boolean, device: UsbDevice): WritableMap {
-        Log.d(TAG, "Iniciando operação de corte (tailingLine: $tailingLine, beep: $beep)")
+    fun printCut(context: Context, tailingLine: Boolean, beep: Boolean, device: UsbDevice, engine: String? = null): WritableMap {
+        Log.d(TAG, "Iniciando operação de corte (tailingLine: $tailingLine, beep: $beep, engine: $engine)")
+
+        if (engine == "dantsu") {
+            return DantSuEngine.cut(context, tailingLine, device)
+        }
 
         val connectionData = UsbConnectionHelper.establishPrinterConnection(context, device)
         if (connectionData == null) {

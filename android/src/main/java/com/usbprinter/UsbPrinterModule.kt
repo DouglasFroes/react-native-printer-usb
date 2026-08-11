@@ -95,7 +95,7 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  override fun printCut(tailingLine: Boolean, beep: Boolean, productId: Double, promise: Promise) {
+  override fun printCut(tailingLine: Boolean, beep: Boolean, productId: Double, engine: String?, promise: Promise) {
     printerExecutor.execute {
       try {
         val device = getCheckedDevice(productId)
@@ -103,7 +103,7 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
           promise.resolve(getDeviceErrorMessage())
           return@execute
         }
-        val result = UsbPrinterCutHelper.printCut(reactApplicationContext, tailingLine, beep, device)
+        val result = UsbPrinterCutHelper.printCut(reactApplicationContext, tailingLine, beep, device, engine)
         promise.resolve(result)
       } catch (e: Exception) {
         val result = Arguments.createMap()

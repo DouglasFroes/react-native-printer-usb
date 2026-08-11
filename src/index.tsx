@@ -1,7 +1,14 @@
-import UsbPrinter, { type PrintTextOptions } from './NativeUsbPrinter';
+import UsbPrinter, {
+  type PrintTextOptions,
+  type PrinterEngine,
+} from './NativeUsbPrinter';
 import { textTo64Buffer } from './utils/textTo64Buffer';
 export { codepages } from './utils/commands';
-export type { PrinterResult, UsbDeviceInfo } from './NativeUsbPrinter';
+export type {
+  PrinterResult,
+  UsbDeviceInfo,
+  PrinterEngine,
+} from './NativeUsbPrinter';
 
 export function getList(): import('./NativeUsbPrinter').UsbDeviceInfo[] {
   return UsbPrinter.getList();
@@ -14,9 +21,10 @@ export async function printText(options: PrintTextOptions) {
 export async function printCut(
   tailingLine: boolean,
   beep: boolean,
-  productId: number
+  productId: number,
+  engine?: PrinterEngine
 ) {
-  return UsbPrinter.printCut(tailingLine, beep, productId);
+  return UsbPrinter.printCut(tailingLine, beep, productId, engine);
 }
 
 export async function barCode(

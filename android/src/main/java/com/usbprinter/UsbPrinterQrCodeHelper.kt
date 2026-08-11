@@ -10,6 +10,9 @@ object UsbPrinterQrCodeHelper {
     private const val TAG = "UsbPrinterQrCodeHelper"
 
     fun printQrCode(context: Context, options: ReadableMap, device: UsbDevice): WritableMap {
+        val engine = if (options.hasKey("engine")) options.getString("engine") else "custom"
+        if (engine == "dantsu") return DantSuEngine.printQrCode(context, options, device)
+
         val text = options.getString("text") ?: ""
         val size = if (options.hasKey("size")) options.getDouble("size") else 6.0
         val align = if (options.hasKey("align")) options.getString("align") else null

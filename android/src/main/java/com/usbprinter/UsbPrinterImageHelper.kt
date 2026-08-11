@@ -35,7 +35,7 @@ object UsbPrinterImageHelper {
                 val newHeight = (pageWidthPx * aspect).toInt()
                 bitmap = Bitmap.createScaledBitmap(bitmap, pageWidthPx, newHeight, true)
             }
-            printBitmap(context, bitmap, device, align)
+            printBitmap(context, options, bitmap, device, align)
         } catch (e: Exception) {
             val result = Arguments.createMap()
             result.putBoolean("success", false)
@@ -76,7 +76,7 @@ object UsbPrinterImageHelper {
                 val newHeight = (pageWidthPx * aspect).toInt()
                 bitmap = Bitmap.createScaledBitmap(bitmap, pageWidthPx, newHeight, true)
             }
-            printBitmap(context, bitmap, device, align)
+            printBitmap(context, options, bitmap, device, align)
         } catch (e: Exception) {
             val result = Arguments.createMap()
             result.putBoolean("success", false)
@@ -88,12 +88,17 @@ object UsbPrinterImageHelper {
     /**
      * Converte o Bitmap para comandos ESC/POS e envia para a impressora.
      */
-    fun printBitmap(context: Context, bitmap: Bitmap?, device: UsbDevice, align: String? = null): WritableMap {
+    fun printBitmap(context: Context, options: com.facebook.react.bridge.ReadableMap, bitmap: Bitmap?, device: UsbDevice, align: String? = null): WritableMap {
         val result = Arguments.createMap()
         if (bitmap == null) {
             result.putBoolean("success", false)
             result.putString("message", "Bitmap inválido ou nulo.")
             return result
+        }
+
+        val engine = if (options.hasKey("engine")) options.getString("engine") else "custom"
+        if (engine == "dantsu") {
+            return DantSuEngine.printBitmap(context, options, device, bitmap, align)
         }
 
         // Estabelece a conexão usando o Helper unificado
