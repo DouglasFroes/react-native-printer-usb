@@ -1,39 +1,23 @@
 // textTo64Buffer.ts
-// Implementação mínima de Buffer.from para React Native (apenas utf-8)
+// Conversão de comandos/texto ESC/POS para base64 sem depender de Buffer nativo
 /* eslint-disable no-bitwise */
-function encodeTextToBuffer(text: string): Uint8Array {
-  // Sempre usa UTF-8, com suporte total a caracteres especiais/unicode
-  if (typeof TextEncoder !== 'undefined') {
-    return new TextEncoder().encode(text);
-  }
-  // Fallback manual (mantém implementação anterior)
-  // Converte string para array de bytes utf-8
-  const utf8: number[] = [];
+
+/**
+ * Converte string de comandos/texto para Uint8Array preservando integralmente
+ * bytes brutos (0x00..0xFF), sem corromper bytes >= 0x80 com codificação UTF-8.
+ */
+function encodeRawStringToBytes(text: string): Uint8Array {
+  const bytes: number[] = [];
   for (let i = 0; i < text.length; i++) {
-    let charcode = text.charCodeAt(i);
-    if (charcode < 0x80) utf8.push(charcode);
-    else if (charcode < 0x800) {
-      utf8.push(0xc0 | (charcode >> 6), 0x80 | (charcode & 0x3f));
-    } else if (charcode < 0xd800 || charcode >= 0xe000) {
-      utf8.push(
-        0xe0 | (charcode >> 12),
-        0x80 | ((charcode >> 6) & 0x3f),
-        0x80 | (charcode & 0x3f)
-      );
+    const code = text.charCodeAt(i);
+    if (code <= 0xff) {
+      bytes.push(code);
     } else {
-      // surrogate pair
-      i++;
-      charcode =
-        0x10000 + (((charcode & 0x3ff) << 10) | (text.charCodeAt(i) & 0x3ff));
-      utf8.push(
-        0xf0 | (charcode >> 18),
-        0x80 | ((charcode >> 12) & 0x3f),
-        0x80 | ((charcode >> 6) & 0x3f),
-        0x80 | (charcode & 0x3f)
-      );
+      // Caracteres fora da faixa de 1 byte são degradados para '?'
+      bytes.push(0x3f);
     }
   }
-  return new Uint8Array(utf8);
+  return new Uint8Array(bytes);
 }
 
 // Pequeno helper para concatenar Uint8Array
@@ -43,8 +27,8 @@ class SimpleBufferHelper {
     this.buffers.push(buf);
   }
   toBuffer(): Uint8Array {
-    let total = this.buffers.reduce((acc, b) => acc + b.length, 0);
-    let out = new Uint8Array(total);
+    const total = this.buffers.reduce((acc, b) => acc + b.length, 0);
+    const out = new Uint8Array(total);
     let offset = 0;
     for (const b of this.buffers) {
       out.set(b, offset);
@@ -54,14 +38,45 @@ class SimpleBufferHelper {
   }
 }
 
-function removerCaracteresEspeciais(texto: string) {
+function removerCaracteresEspeciais(texto: string): string {
   return texto
     .normalize('NFD') // Decompõe caracteres acentuados em base + diacrítico
     .replace(/[\u0300-\u036f]/g, ''); // Remove os diacríticos
 }
 
-// Função independente para converter texto em base64 buffer para impressoras térmicas
-// Remove BufferEncoding do tipo PrinterOptions, pois não existe no ambiente React Native
+function uint8ToBase64(uint8: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(uint8).toString('base64');
+  }
+  const chars =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let output = '';
+  let i = 0;
+  while (i < uint8.length) {
+    const c1 = uint8[i++]!;
+    if (i === uint8.length) {
+      output += chars.charAt(c1 >> 2);
+      output += chars.charAt((c1 & 0x3) << 4);
+      output += '==';
+      break;
+    }
+    const c2 = uint8[i++]!;
+    if (i === uint8.length) {
+      output += chars.charAt(c1 >> 2);
+      output += chars.charAt(((c1 & 0x3) << 4) | ((c2 & 0xf0) >> 4));
+      output += chars.charAt((c2 & 0xf) << 2);
+      output += '=';
+      break;
+    }
+    const c3 = uint8[i++]!;
+    output += chars.charAt(c1 >> 2);
+    output += chars.charAt(((c1 & 0x3) << 4) | ((c2 & 0xf0) >> 4));
+    output += chars.charAt(((c2 & 0xf) << 2) | ((c3 & 0xc0) >> 6));
+    output += chars.charAt(c3 & 0x3f);
+  }
+  return output;
+}
+
 export interface PrinterOptions {
   beep?: boolean;
   cut?: boolean;
@@ -81,64 +96,24 @@ export function textTo64Buffer(
   const options = { ...defaultOptions, ...opts };
   const fixAndroid = '\n';
   const bufferHelper = new SimpleBufferHelper();
-  // Remove caracteres especiais do texto
+
+  // Remove diacríticos de texto acentuado mantendo bytes ESC/POS intactos
   const text = removerCaracteresEspeciais(text1);
-  bufferHelper.concat(encodeTextToBuffer(text + fixAndroid));
-  if (options.tailingLine) {
-    bufferHelper.concat(new Uint8Array([10, 10, 10, 10, 10]));
-  }
-  if (options.cut) {
-    bufferHelper.concat(new Uint8Array([27, 105]));
-  }
+  bufferHelper.concat(encodeRawStringToBytes(text + fixAndroid));
+
   if (options.beep) {
-    bufferHelper.concat(new Uint8Array([27, 66, 3, 2]));
+    bufferHelper.concat(new Uint8Array([0x1b, 0x42, 0x03, 0x01]));
   }
-  // Converte para base64 manualmente
-  const buffer = bufferHelper.toBuffer();
-  // btoa espera string, então convertemos para string binária
-  // Polyfill base64 (não depende de btoa)
-  // Usa encodeURIComponent/unescape para garantir suporte a caracteres especiais
-  // Corrige para base64 seguro para unicode
-  // Usa apenas encodeURIComponent + atob polyfill universal
-  function toBase64(uint8: Uint8Array): string {
-    let binary = '';
-    for (let i = 0; i < uint8.length; i++) {
-      binary += String.fromCharCode(uint8[i]!);
-    }
-    // Converte binário para base64 de forma universal (sem btoa/unescape)
-    if (typeof Buffer !== 'undefined') {
-      // Node.js ou ambiente com Buffer
-      return Buffer.from(uint8).toString('base64');
-    }
-    // Polyfill universal
-    const chars =
-      'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-    let output = '';
-    let i = 0;
-    while (i < binary.length) {
-      const c1 = binary.charCodeAt(i++) & 0xff;
-      if (i === binary.length) {
-        output += chars.charAt(c1 >> 2);
-        output += chars.charAt((c1 & 0x3) << 4);
-        output += '==';
-        break;
-      }
-      const c2 = binary.charCodeAt(i++) & 0xff;
-      if (i === binary.length) {
-        output += chars.charAt(c1 >> 2);
-        output += chars.charAt(((c1 & 0x3) << 4) | ((c2 & 0xf0) >> 4));
-        output += chars.charAt((c2 & 0xf) << 2);
-        output += '=';
-        break;
-      }
-      const c3 = binary.charCodeAt(i++) & 0xff;
-      output += chars.charAt(c1 >> 2);
-      output += chars.charAt(((c1 & 0x3) << 4) | ((c2 & 0xf0) >> 4));
-      output += chars.charAt(((c2 & 0xf) << 2) | ((c3 & 0xc0) >> 6));
-      output += chars.charAt(c3 & 0x3f);
-    }
-    return output;
+
+  if (options.cut) {
+    // ESC d n (alimenta papel até a lâmina) + GS V 1 (corte ESC/POS universal)
+    const feedLines = options.tailingLine ? 5 : 3;
+    bufferHelper.concat(
+      new Uint8Array([0x1b, 0x64, feedLines, 0x1d, 0x56, 0x01])
+    );
+  } else if (options.tailingLine) {
+    bufferHelper.concat(new Uint8Array([0x0a, 0x0a, 0x0a]));
   }
-  const base64 = toBase64(buffer);
-  return base64;
+
+  return uint8ToBase64(bufferHelper.toBuffer());
 }

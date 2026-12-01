@@ -11,49 +11,45 @@ object UsbPrinterResetHelper {
     fun reset(context: Context, device: UsbDevice): WritableMap {
         Log.d(TAG, "Iniciando operação de reset")
 
-        val connectionData = UsbConnectionHelper.establishPrinterConnection(context, device)
+        val connectionData = UsbConnectionHelper.establishPrinterConnection(context, device, sendInit = false)
         if (connectionData == null) {
             return UsbConnectionHelper.createErrorResponse("Falha ao conectar com a impressora para reset")
         }
 
         try {
-            // Comandos de reset e limpeza
-            val commands = mutableListOf<Byte>()
+            // Sequência de recuperação de travamento (DLE ENQ + CAN + ESC @)
+            UsbConnectionHelper.sendUnfreezeRecovery(connectionData.connection, connectionData.endpoint)
 
-            Log.d(TAG, "Enviando comando ESC @ (reset)")
-            // Comando de reset ESC/POS principal
-            commands.addAll(listOf(0x1B, 0x40).map { it.toByte() }) // ESC @ - Reset completo
-
-            Log.d(TAG, "Enviando comando CAN (cancelar dados pendentes)")
-            // Cancela dados pendentes no buffer
-            commands.add(0x18) // CAN - cancela dados pendentes
-
-            Log.d(TAG, "Enviando comandos de inicialização padrão")
-            // Comandos de inicialização adicional
-            commands.addAll(listOf(0x1B, 0x61, 0x00).map { it.toByte() }) // ESC a - alinhamento à esquerda
-            commands.addAll(listOf(0x1B, 0x21, 0x00).map { it.toByte() }) // ESC ! - fonte padrão
-            commands.addAll(listOf(0x1B, 0x45, 0x00).map { it.toByte() }) // ESC E - desabilita negrito
-            commands.addAll(listOf(0x1B, 0x2D, 0x00).map { it.toByte() }) // ESC - - desabilita sublinhado
-            commands.addAll(listOf(0x1B, 0x4D, 0x00).map { it.toByte() }) // ESC M - fonte A
+            // Restaura modos padrão de formatação
+            val commands = byteArrayOf(
+                0x1B, 0x40,       // ESC @ - Reset completo
+                0x1B, 0x61, 0x00, // ESC a - alinhamento à esquerda
+                0x1B, 0x21, 0x00, // ESC ! - fonte padrão
+                0x1D, 0x21, 0x00, // GS !  - tamanho 1x
+                0x1B, 0x45, 0x00, // ESC E - desabilita negrito
+                0x1B, 0x2D, 0x00, // ESC - - desabilita sublinhado
+                0x1B, 0x4D, 0x00, // ESC M - fonte A
+                0x1B, 0x32        // ESC 2 - espaçamento de linha padrão
+            )
 
             Log.i(TAG, "Enviando ${commands.size} bytes para reset completo")
             val success = UsbConnectionHelper.sendDataInChunks(
                 connectionData.connection,
                 connectionData.endpoint,
-                commands.toByteArray()
+                commands,
+                context
             )
 
-            if (success) {
-                // Aguarda processamento do reset
-                Thread.sleep(300)
+            return if (success) {
+                Thread.sleep(250)
                 Log.i(TAG, "Reset executado com sucesso")
-                return UsbConnectionHelper.createSuccessResponse("Reset executado com sucesso - impressora reinicializada")
+                UsbConnectionHelper.createSuccessResponse("Reset executado com sucesso - impressora reinicializada")
             } else {
-                return UsbConnectionHelper.createErrorResponse("Falha ao enviar comando de reset")
+                UsbConnectionHelper.createErrorResponse("Falha ao enviar comando de reset")
             }
 
         } catch (e: Exception) {
-            Log.e(TAG, "Erro ao executar reset: ${e.message}", e)
+            Logger.logError(context, TAG, "Erro ao executar reset", e)
             return UsbConnectionHelper.createErrorResponse("Erro ao executar reset: ${e.localizedMessage}")
         } finally {
             UsbConnectionHelper.closeConnection(connectionData)

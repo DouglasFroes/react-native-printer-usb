@@ -1,11 +1,11 @@
 package com.usbprinter
 
 import android.content.Context
+import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
-import android.hardware.usb.UsbManager
 import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.WritableMap
@@ -22,7 +22,18 @@ object UsbConnectionHelper {
     // Tempo para o mecanismo de corte concluir o movimento antes de a conexão USB ser
     // fechada. Fechar/liberar a interface enquanto a lâmina ainda está em movimento é a
     // causa mais comum de corte intermitente ("às vezes não corta").
-    private const val CUT_MECHANISM_DELAY_MS = 300L
+    private const val CUT_MECHANISM_DELAY_MS = 350L
+
+    // Pequeno tempo de acomodação após o último bulkTransfer antes de liberar a interface,
+    // evitando que controladores USB/OTG abortem bytes finais ainda no FIFO da impressora.
+    private const val FLUSH_SETTLE_DELAY_MS = 30L
+
+    // Timeout generoso para transferências bulk: impressoras 58mm com buffer interno pequeno
+    // (4-8KB) podem responder com NAK por vários segundos enquanto o cabeçote imprime imagens/HTML.
+    private const val BULK_TRANSFER_TIMEOUT_MS = 8000
+    private const val MAX_CHUNK_BYTES = 1024
+    private const val MAX_ZERO_BYTE_RETRIES = 6
+    private const val MAX_ERROR_RETRIES = 2
 
     data class ConnectionData(
         val connection: UsbDeviceConnection,
@@ -30,63 +41,117 @@ object UsbConnectionHelper {
         val usbInterface: UsbInterface
     )
 
+    private data class EndpointCandidate(
+        val usbInterface: UsbInterface,
+        val endpoint: UsbEndpoint,
+        val priority: Int,
+        val interfaceIndex: Int
+    )
+
+    /**
+     * Lista e ordena os candidatos (interface + endpoint OUT) por compatibilidade:
+     * 1. Classe USB_CLASS_PRINTER (7) com endpoint BULK OUT
+     * 2. Classe USB_CLASS_CDC_DATA (10) ou USB_CLASS_VENDOR_SPEC (255) com BULK OUT
+     * 3. Qualquer outra interface com BULK OUT
+     * 4. Fallback: qualquer interface com OUT não-controle
+     */
+    private fun findEndpointCandidates(device: UsbDevice): List<EndpointCandidate> {
+        val candidates = mutableListOf<EndpointCandidate>()
+        for (interfaceIndex in 0 until device.interfaceCount) {
+            val usbInterface = device.getInterface(interfaceIndex)
+            val intfClass = usbInterface.interfaceClass
+            for (endpointIndex in 0 until usbInterface.endpointCount) {
+                val endpoint = usbInterface.getEndpoint(endpointIndex)
+                if (endpoint.direction != UsbConstants.USB_DIR_OUT) continue
+
+                val isBulk = endpoint.type == UsbConstants.USB_ENDPOINT_XFER_BULK
+                val priority = when {
+                    isBulk && intfClass == UsbConstants.USB_CLASS_PRINTER -> 1
+                    isBulk && (intfClass == UsbConstants.USB_CLASS_CDC_DATA || intfClass == UsbConstants.USB_CLASS_VENDOR_SPEC) -> 2
+                    isBulk -> 3
+                    endpoint.type != UsbConstants.USB_ENDPOINT_XFER_CONTROL -> 4
+                    else -> continue
+                }
+                candidates.add(EndpointCandidate(usbInterface, endpoint, priority, interfaceIndex))
+            }
+        }
+        return candidates.sortedBy { it.priority }
+    }
+
     /**
      * Estabelece conexão robusta com impressora térmica USB.
-     * Tenta todas as interfaces e endpoints OUT disponíveis, com até 3 tentativas.
+     * Prioriza interfaces de impressora e endpoints BULK OUT, com até 3 tentativas.
+     *
+     * @param sendInit Quando `true` (padrão), envia apenas `ESC @` (reset seguro padrão ESC/POS).
+     *                 Deve ser `false` para envio de dados RAW ou quando o chamador envia sua própria
+     *                 sequência de inicialização (ex: DantSu / reset explícito).
      */
-    fun establishPrinterConnection(context: Context, device: UsbDevice): ConnectionData? {
-        val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+    fun establishPrinterConnection(
+        context: Context,
+        device: UsbDevice,
+        sendInit: Boolean = true
+    ): ConnectionData? {
+        val usbManager = UsbDeviceHelper.getUsbManager(context)
+        if (usbManager == null) {
+            Logger.logError(context, TAG, "UsbManager indisponível ao abrir conexão")
+            return null
+        }
+
+        val candidates = findEndpointCandidates(device)
+        if (candidates.isEmpty()) {
+            Logger.logError(
+                context,
+                TAG,
+                "Nenhum endpoint OUT encontrado no dispositivo: ${UsbDeviceHelper.describeDevice(device)}"
+            )
+            return null
+        }
+
         var connection: UsbDeviceConnection? = null
         val maxRetries = 3
+        var lastFailureReason = "desconhecido"
 
         for (attempt in 1..maxRetries) {
             try {
                 connection = usbManager.openDevice(device)
                 if (connection == null) {
-                    Log.w(TAG, "Failed to open USB device (attempt $attempt/$maxRetries)")
+                    lastFailureReason = "usbManager.openDevice retornou null (hasPermission=${usbManager.hasPermission(device)})"
+                    Log.w(TAG, "$lastFailureReason (attempt $attempt/$maxRetries)")
                     if (attempt < maxRetries) {
                         Thread.sleep(150)
                         continue
                     }
-                    return null
+                    break
                 }
 
-                Log.d(TAG, "Attempting to connect to thermal printer with ${device.interfaceCount} interfaces (attempt $attempt)")
+                Log.d(TAG, "Conectando à impressora (${candidates.size} candidatos, attempt $attempt): ${UsbDeviceHelper.describeDevice(device)}")
 
-                // Tenta várias interfaces para máxima compatibilidade
-                for (interfaceIndex in 0 until device.interfaceCount) {
-                    val usbInterface = device.getInterface(interfaceIndex)
-                    Log.d(TAG, "Trying interface $interfaceIndex with ${usbInterface.endpointCount} endpoints")
+                for (candidate in candidates) {
+                    if (connection.claimInterface(candidate.usbInterface, true)) {
+                        Log.i(
+                            TAG,
+                            "Interface ${candidate.interfaceIndex} (cls=${candidate.usbInterface.interfaceClass}, prio=${candidate.priority}, maxPkt=${candidate.endpoint.maxPacketSize}) reivindicada na tentativa $attempt"
+                        )
 
-                    // Procura endpoint OUT para impressão
-                    for (endpointIndex in 0 until usbInterface.endpointCount) {
-                        val endpoint = usbInterface.getEndpoint(endpointIndex)
-                        if (endpoint.direction == android.hardware.usb.UsbConstants.USB_DIR_OUT) {
-                            Log.d(TAG, "Found OUT endpoint at interface $interfaceIndex")
-
-                            if (connection.claimInterface(usbInterface, true)) {
-                                Log.i(TAG, "Successfully claimed interface for thermal printer on attempt $attempt")
-
-                                // Envia comando de inicialização ESC @
-                                initializePrinter(connection, endpoint)
-
-                                return ConnectionData(connection, endpoint, usbInterface)
-                            } else {
-                                Log.w(TAG, "Failed to claim interface $interfaceIndex")
-                            }
+                        if (sendInit) {
+                            initializePrinter(connection, candidate.endpoint)
                         }
+
+                        return ConnectionData(connection, candidate.endpoint, candidate.usbInterface)
+                    } else {
+                        lastFailureReason = "claimInterface falhou na interface ${candidate.interfaceIndex} (cls=${candidate.usbInterface.interfaceClass})"
+                        Log.w(TAG, lastFailureReason)
                     }
                 }
 
-                // Se falhou em encontrar ou fazer claim
-                Log.e(TAG, "No suitable interface found or claimed (attempt $attempt/$maxRetries)")
+                Log.e(TAG, "Não foi possível reivindicar nenhuma interface (attempt $attempt/$maxRetries)")
                 connection.close()
                 connection = null
                 if (attempt < maxRetries) {
                     Thread.sleep(150)
                 }
-
             } catch (e: Exception) {
+                lastFailureReason = "Exceção: ${e.javaClass.simpleName}: ${e.localizedMessage}"
                 Log.e(TAG, "Error establishing connection to thermal printer (attempt $attempt/$maxRetries)", e)
                 try {
                     connection?.close()
@@ -97,90 +162,156 @@ object UsbConnectionHelper {
                 }
             }
         }
+
+        Logger.logError(
+            context,
+            TAG,
+            "Falha após $maxRetries tentativas ao conectar em ${UsbDeviceHelper.describeDevice(device)}. Último motivo: $lastFailureReason"
+        )
         return null
     }
 
     /**
-     * Inicializa a impressora com comandos de recuperação e ESC @ (reset).
-     * Envia comandos de tempo real para destravar a impressora caso ela esteja aguardando dados.
+     * Inicializa a impressora com o comando universal e seguro ESC @ (0x1B 0x40).
+     * Não envia comandos proprietários em tempo real (DLE ENQ) no fluxo normal, pois vários
+     * modelos (Elgin, Bematech, Gertec, Daruma e clones 58/80mm) imprimem lixo ou limpam o
+     * buffer assincronamente ao recebê-los.
      */
     fun initializePrinter(connection: UsbDeviceConnection, endpoint: UsbEndpoint): Boolean {
-        try {
-            Log.d(TAG, "Initializing thermal printer with unfreeze sequence and ESC @")
-            
-            // Sequência de destravamento de hardware:
-            // 1. DLE ENQ 2 (0x10, 0x05, 0x02) -> Recuperação em tempo real e limpa buffer
-            // 2. DLE ENQ 1 (0x10, 0x05, 0x01) -> Recuperação em tempo real de erro
-            // 3. CAN (0x18) -> Cancela dados de impressão anteriores (evita que o parser fique preso)
-            // 4. ESC @ (0x1B, 0x40) -> Inicializa a impressora (Reset padrão)
-            val initCommand = byteArrayOf(
-                0x10, 0x05, 0x02,
-                0x10, 0x05, 0x01,
-                0x18,
-                0x1B, 0x40
-            )
-            
-            val bytesTransferred = connection.bulkTransfer(endpoint, initCommand, initCommand.size, 1500)
+        return try {
+            val initCommand = byteArrayOf(0x1B, 0x40) // ESC @
+            val bytesTransferred = connection.bulkTransfer(endpoint, initCommand, initCommand.size, 2000)
             if (bytesTransferred >= 0) {
-                Thread.sleep(150) // Pequeno delay adicional para processar a sequência
-                Log.d(TAG, "Thermal printer initialized and unfrozen successfully")
-                return true
+                Thread.sleep(30)
+                true
             } else {
-                Log.w(TAG, "Failed to send initialization/unfreeze command to thermal printer")
-                return false
+                Log.w(TAG, "Falha ao enviar ESC @ (ret=$bytesTransferred)")
+                false
             }
         } catch (e: Exception) {
             Log.w(TAG, "Error initializing thermal printer", e)
-            return false
+            false
         }
     }
 
     /**
-     * Envia dados em chunks pequenos para máxima compatibilidade.
+     * Sequência agressiva de destravamento (DLE ENQ + CAN + ESC @), reservada exclusivamente
+     * para o comando explícito `reset()`.
      */
-    fun sendDataInChunks(connection: UsbDeviceConnection, endpoint: UsbEndpoint, data: ByteArray): Boolean {
-        try {
-            val chunkSize = 1024 // Aumentado de 64 para 1024 para melhor desempenho
-            var offset = 0
+    fun sendUnfreezeRecovery(connection: UsbDeviceConnection, endpoint: UsbEndpoint): Boolean {
+        return try {
+            val recoveryCommand = byteArrayOf(
+                0x10, 0x05, 0x02, // DLE ENQ 2: limpa buffer e recupera de erro
+                0x10, 0x05, 0x01, // DLE ENQ 1: recupera de erro
+                0x18,             // CAN: cancela dados pendentes
+                0x1B, 0x40        // ESC @: inicializa impressora
+            )
+            val bytesTransferred = connection.bulkTransfer(endpoint, recoveryCommand, recoveryCommand.size, 2000)
+            if (bytesTransferred >= 0) {
+                Thread.sleep(150)
+                true
+            } else {
+                Log.w(TAG, "Falha ao enviar sequência de destravamento (ret=$bytesTransferred)")
+                false
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error sending unfreeze recovery", e)
+            false
+        }
+    }
 
-            Log.d(TAG, "Sending ${data.size} bytes to thermal printer in chunks of $chunkSize")
+    /**
+     * Envia dados em chunks alinhados ao `maxPacketSize` do endpoint, tratando corretamente
+     * escritas parciais (`offset += bytesTransferred`), retries em buffer cheio (0 bytes)
+     * e timeouts generosos para impressoras térmicas lentas.
+     */
+    fun sendDataInChunks(
+        connection: UsbDeviceConnection,
+        endpoint: UsbEndpoint,
+        data: ByteArray,
+        context: Context? = null
+    ): Boolean {
+        if (data.isEmpty()) return true
+        return try {
+            val maxPacket = if (endpoint.maxPacketSize > 0) endpoint.maxPacketSize else 64
+            val chunkSize = maxOf(maxPacket, minOf(MAX_CHUNK_BYTES, (MAX_CHUNK_BYTES / maxPacket) * maxPacket))
+            var offset = 0
+            var zeroByteRetries = 0
+            var errorRetries = 0
+
+            Log.d(TAG, "Sending ${data.size} bytes in chunks of $chunkSize (maxPacketSize=$maxPacket)")
 
             while (offset < data.size) {
                 val remainingBytes = data.size - offset
                 val currentChunkSize = minOf(chunkSize, remainingBytes)
-                val chunk = data.copyOfRange(offset, offset + currentChunkSize)
 
-                val bytesTransferred = connection.bulkTransfer(endpoint, chunk, chunk.size, 2000) // Reduzido de 5000 para 2000ms
-                if (bytesTransferred < 0) {
-                    Log.e(TAG, "Failed to transfer chunk at offset $offset to thermal printer")
-                    return false
-                }
+                val bytesTransferred = connection.bulkTransfer(
+                    endpoint,
+                    data,
+                    offset,
+                    currentChunkSize,
+                    BULK_TRANSFER_TIMEOUT_MS
+                )
 
-                Log.v(TAG, "Sent chunk of $currentChunkSize bytes (offset: $offset)")
-                offset += currentChunkSize
-
-                // Delay curto entre chunks para impressoras térmicas
-                if (offset < data.size) {
-                    Thread.sleep(5)
+                when {
+                    bytesTransferred > 0 -> {
+                        offset += bytesTransferred
+                        zeroByteRetries = 0
+                        errorRetries = 0
+                        if (offset < data.size) {
+                            Thread.sleep(4)
+                        }
+                    }
+                    bytesTransferred == 0 -> {
+                        zeroByteRetries++
+                        if (zeroByteRetries > MAX_ZERO_BYTE_RETRIES) {
+                            val msg = "Transferência USB retornou 0 bytes repetidamente em offset=$offset/${data.size}"
+                            if (context != null) Logger.logError(context, TAG, msg) else Log.e(TAG, msg)
+                            return false
+                        }
+                        Log.w(TAG, "bulkTransfer retornou 0 bytes em offset=$offset (retry $zeroByteRetries/$MAX_ZERO_BYTE_RETRIES)")
+                        Thread.sleep(50)
+                    }
+                    else -> {
+                        errorRetries++
+                        if (errorRetries > MAX_ERROR_RETRIES) {
+                            val msg = "Falha no bulkTransfer (ret=$bytesTransferred) em offset=$offset/${data.size}, chunk=$currentChunkSize, maxPacket=$maxPacket"
+                            if (context != null) Logger.logError(context, TAG, msg) else Log.e(TAG, msg)
+                            return false
+                        }
+                        Log.w(TAG, "bulkTransfer retornou $bytesTransferred em offset=$offset (retry $errorRetries/$MAX_ERROR_RETRIES)")
+                        Thread.sleep(100)
+                    }
                 }
             }
 
-            Log.d(TAG, "Successfully sent all data chunks to thermal printer")
-            return true
+            // Aguarda um instante para garantir drenagem do FIFO antes de eventual fechamento
+            Thread.sleep(FLUSH_SETTLE_DELAY_MS)
+            Log.d(TAG, "Successfully sent all ${data.size} bytes to thermal printer")
+            true
         } catch (e: Exception) {
-            Log.e(TAG, "Error sending data chunks to thermal printer", e)
-            return false
+            if (context != null) {
+                Logger.logError(context, TAG, "Erro ao enviar chunks USB (${data.size} bytes)", e)
+            } else {
+                Log.e(TAG, "Error sending data chunks to thermal printer", e)
+            }
+            false
         }
     }
 
     /**
-     * Adiciona ao buffer de comandos a alimentação de papel necessária para o corte seguir
-     * a lâmina, seguida do comando de corte total (GS V 0).
+     * Adiciona ao buffer de comandos a alimentação de papel necessária para o corte alcançar
+     * a lâmina, seguida do comando de corte ESC/POS (GS V 1 - compatível com guilhotinas de
+     * corte parcial e total na maioria dos fabricantes).
      */
     fun appendCutCommand(commands: MutableList<Byte>, extraFeed: Boolean = false) {
         val feedLines = if (extraFeed) EXTRA_CUT_FEED_LINES else MIN_CUT_FEED_LINES
-        commands.addAll(listOf(0x1B, 0x64, feedLines.toByte()).map { it.toByte() }) // ESC d n
-        commands.addAll(listOf(0x1D, 0x56, 0x00).map { it.toByte() }) // GS V 0 (corte total)
+        commands.add(0x1B.toByte())
+        commands.add(0x64.toByte())
+        commands.add(feedLines.toByte()) // ESC d n
+        commands.add(0x1D.toByte())
+        commands.add(0x56.toByte())
+        commands.add(0x01.toByte())      // GS V 1 (corte parcial/universal Function A)
     }
 
     /**

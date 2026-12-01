@@ -12,7 +12,7 @@ object UsbPrinterCutHelper {
         Log.d(TAG, "Iniciando operação de corte (tailingLine: $tailingLine, beep: $beep, engine: $engine)")
 
         if (engine == "dantsu") {
-            return DantSuEngine.cut(context, tailingLine, device)
+            return DantSuEngine.cut(context, tailingLine, beep, device)
         }
 
         val connectionData = UsbConnectionHelper.establishPrinterConnection(context, device)
@@ -22,11 +22,6 @@ object UsbPrinterCutHelper {
         }
 
         try {
-            // Inicializa a impressora
-            if (!UsbConnectionHelper.initializePrinter(connectionData.connection, connectionData.endpoint)) {
-                return UsbConnectionHelper.createErrorResponse("Falha na inicialização da impressora para corte")
-            }
-
             val commands = mutableListOf<Byte>()
 
             // Adiciona beep se solicitado
@@ -43,7 +38,8 @@ object UsbPrinterCutHelper {
             val success = UsbConnectionHelper.sendDataInChunks(
                 connectionData.connection,
                 connectionData.endpoint,
-                commands.toByteArray()
+                commands.toByteArray(),
+                context
             )
 
             return if (success) {
