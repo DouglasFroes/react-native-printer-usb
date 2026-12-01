@@ -1,0 +1,15 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "react-native-printer-usb",
+  "description": "React Native TurboModule for printing on USB thermal printers (ESC/POS) on Android with automatic Android 12-15+ USB permissions, CDC-ACM/CP210x support, connection pooling, built-in codepage tables, image/HTML/barcode/QR printing, and optional DantSu engine.",
+  "folders": ["src"],
+  "excludeFolders": ["example", "lib", "android/build", ".yarn", ".github"],
+  "rules": [
+    "Always pass `codepage` (e.g. `codepages.CP850`, `codepages.PC860`, `codepages.WPC1252`) to `printText` when printing accented characters.",
+    "Always pass `pageWidth: 58` for 58mm rolls (384 dots) and `pageWidth: 80` for 80mm rolls (576 dots) on `printImageBase64`, `printImageUri`, and `printHtml`.",
+    "Do not write manual Android USB permission dialogs in JS; native code requests Android 12-15+ USB permission and waits automatically on the first print call.",
+    "Do not reference `serialNumber` on `UsbDeviceInfo`; available fields are `deviceName`, `deviceId`, `vendorId`, `productId`, `manufacturerName`, and `productName`.",
+    "Do not pass `encoding` to `sendRawData`; its options are `{ text, productId, beep?, cut?, tailingLine? }`.",
+    "Always inspect `result.success` on returned `PrinterResult` objects and use `getErrorLogs()` for field diagnostics."
+  ]
+}

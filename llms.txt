@@ -1,0 +1,333 @@
+# react-native-printer-usb (v2.0.0) — Complete AI / LLM Reference
+
+> React Native TurboModule for printing on USB thermal printers (ESC/POS) on Android (API 24+ / Android 7–15+). iOS compiles safely with TurboModule stubs returning `{ success: false }`.
+
+## Installation & Android Setup
+
+```sh
+npm install react-native-printer-usb
+# or
+yarn add react-native-printer-usb
+```
+
+- Autolinking handles Android native module registration automatically.
+- `AndroidManifest.xml` already declares `android.permission.USB_PERMISSION` and `<uses-feature android:name="android.hardware.usb.host" android:required="false" />`.
+- If the host app uses `dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS) }` in `android/settings.gradle`, add `maven { url 'https://jitpack.io' }` to that repositories block (required for the optional `dantsu` engine dependency `com.github.DantSu:ESCPOS-ThermalPrinter-Android:3.3.0`).
+
+## Critical Rules for AI Coding Assistants
+
+1. **NEVER build manual Android USB permission dialogs in JS.** The native layer automatically requests Android 12–15+ compliant USB permission (`PendingIntent.FLAG_MUTABLE` + explicit `setPackage` + `RECEIVER_NOT_EXPORTED`), waits up to 30s for the user to approve, and prints immediately on that same call.
+2. **NEVER reference `device.serialNumber`.** `UsbDeviceInfo` contains ONLY `{ deviceName, deviceId, vendorId, productId, manufacturerName?, productName? }`.
+3. **ALWAYS pass `codepage` (e.g. `codepages.CP850`) when printing accented text** (Portuguese, Spanish, French, etc.). Built-in pure-Kotlin 256-byte lookup tables ensure deterministic encoding on all Android ROMs even without IBM ICU charsets.
+4. **ALWAYS pass `pageWidth: 58` for 58mm printers (384 dots) and `pageWidth: 80` for 80mm printers (576 dots)** on `printImageBase64`, `printImageUri`, and `printHtml`.
+5. **NEVER pass `encoding` to `sendRawData`.** `PrinterOptionsRawData` accepts ONLY `{ text, productId, beep?, cut?, tailingLine? }`.
+6. **NEVER wrap calls in manual `connect()` / `disconnect()`.** USB connection pooling is automatic per `deviceId`: sequential calls reuse the same open USB handle, idle handles auto-close after 5 seconds, `ACTION_USB_DEVICE_DETACHED` evicts unplugged devices immediately, and stale connections auto-reconnect once transparently.
+7. **ALWAYS check `result.success`** (`PrinterResult = { success: boolean; message?: string }`). Print methods resolve (do not reject) on printer/USB errors.
+8. **Use `reset(productId)`** for hardware recovery after jams/freezes (`DLE ENQ 2`, `DLE ENQ 1`, `CAN`, `ESC @`). Normal print calls only send safe `ESC @`.
+
+---
+
+## Complete Exports from `'react-native-printer-usb'`
+
+### Functions (12 total)
+1. `getList(): UsbDeviceInfo[]` (synchronous)
+2. `printText(options: PrintTextOptions): Promise<PrinterResult>`
+3. `printCut(tailingLine: boolean, beep: boolean, productId: number, engine?: PrinterEngine): Promise<PrinterResult>`
+4. `barCode(options: BarCodeOptions): Promise<PrinterResult>`
+5. `qrCode(options: QrCodeOptions): Promise<PrinterResult>`
+6. `sendRawData(data: PrinterOptionsRawData): Promise<PrinterResult>`
+7. `printImageBase64(options: PrintImageBase64Options): Promise<PrinterResult>`
+8. `printImageUri(options: PrintImageUriOptions): Promise<PrinterResult>`
+9. `printHtml(options: PrintHtmlOptions): Promise<PrinterResult>`
+10. `reset(productId: number): Promise<PrinterResult>`
+11. `getErrorLogs(): Promise<string>`
+12. `clearErrorLogs(): Promise<boolean>`
+
+### Constants (2 total)
+1. `codepages` — ESC/POS `ESC t` table numbers (`PC437: 0`, `CP850: 2`, `PC860: 3`, `PC863: 4`, `PC865: 5`, `WPC1252: 16`, `PC866: 17`, `PC852: 18`, `PC858: 19`)
+2. `commands` — ESC/POS command constants & helpers (`horizontal_line`, `feed_control_sequences`, `line_spacing`, `hardware`, `cash_drawer`, `margins`, `paper`, `text_format`, control bytes `lf`, `esc`, `fs`, `gs`, `us`, `ff`, `dle`, `dc1`, `dc4`, `eot`, `nul`, `eol`)
+
+### Types (11 total)
+- `PrinterResult`
+- `UsbDeviceInfo`
+- `PrinterEngine`
+- `DantsuEngineOptions`
+- `PrintTextOptions`
+- `BarCodeOptions`
+- `QrCodeOptions`
+- `PrintImageBase64Options`
+- `PrintImageUriOptions`
+- `PrintHtmlOptions`
+- `PrinterOptionsRawData`
+
+---
+
+## Exact TypeScript Signatures
+
+```ts
+export type PrinterEngine = 'custom' | 'dantsu';
+
+export interface PrinterResult {
+  success: boolean;
+  message?: string;
+}
+
+export interface UsbDeviceInfo {
+  deviceName: string;
+  deviceId: number;
+  vendorId: number;
+  productId: number;
+  manufacturerName?: string;
+  productName?: string;
+}
+
+export interface DantsuEngineOptions {
+  engine?: PrinterEngine;        // default: 'custom'
+  printerDpi?: number;           // dantsu only, default: 203
+  printerWidthMm?: number;       // dantsu only, default: 48 (58mm); use 72 for 80mm
+  printerCharsPerLine?: number;  // dantsu only, default: 32 (58mm); use 48 for 80mm
+}
+
+export interface PrintTextOptions extends DantsuEngineOptions {
+  text: string;
+  productId: number;
+  size?: number;                       // 1..8 (clamped to 1..7 on dantsu), default: 1
+  align?: 'left' | 'center' | 'right'; // default: 'left'
+  encoding?: string;                   // e.g. 'CP850', 'PC860', 'WPC1252', 'ISO-8859-1', 'utf8'
+  codepage?: number;                   // ESC t codepage (use codepages.*); overrides encoding
+  bold?: boolean;                      // default: false
+  font?: 'A' | 'B' | 'C';              // custom engine only, default: 'A'
+  cut?: boolean;                       // default: false (sends ESC d + GS V 1)
+  beep?: boolean;                      // default: false (sends ESC B 3 1)
+  tailingLine?: boolean;               // default: false (feeds 3 lines, or 5 lines when cut=true)
+  underline?: boolean;                 // default: false
+}
+
+export interface BarCodeOptions extends DantsuEngineOptions {
+  text: string;      // required, non-empty, max 253 chars (CODE128 Code Set B; '{' auto-escaped)
+  width?: number;    // 1..6, default: 2
+  height?: number;   // 1..255 dots, default: 100
+  productId: number;
+}
+
+export interface QrCodeOptions extends DantsuEngineOptions {
+  text: string;                        // required, non-empty (Model 2, Error Correction M)
+  size?: number;                       // module size 1..16, default: 6
+  align?: 'left' | 'center' | 'right'; // default: 'left'
+  productId: number;
+}
+
+export interface PrintImageBase64Options extends DantsuEngineOptions {
+  base64Image: string;                 // PNG/JPG base64 with or without "data:image/...;base64," prefix
+  align?: 'left' | 'center' | 'right'; // default: 'left'
+  pageWidth?: number;                  // roll width in mm: 58 -> 384 dots, 80 -> 576 dots
+  productId: number;
+}
+
+export interface PrintImageUriOptions extends DantsuEngineOptions {
+  imageUri: string;                    // http://, https://, file://, or content:// URI
+  align?: 'left' | 'center' | 'right'; // default: 'left'
+  pageWidth?: number;                  // roll width in mm: 58 -> 384 dots, 80 -> 576 dots
+  productId: number;
+}
+
+export interface PrintHtmlOptions extends DantsuEngineOptions {
+  html: string;                        // HTML document/snippet (rendered via software WebView)
+  align?: 'left' | 'center' | 'right'; // default: 'left'
+  pageWidth?: number;                  // roll width in mm: 58 -> 384 dots, 80 -> 576 dots (default: 80)
+  htmlHeight?: number;                 // optional fixed height in px; auto-measured up to 4096px if omitted
+  productId: number;
+}
+
+export interface PrinterOptionsRawData {
+  text: string;         // ESC/POS raw string; bytes 0x00..0xFF preserved, accents stripped
+  productId: number;
+  beep?: boolean;       // appends ESC B 3 1
+  cut?: boolean;        // appends ESC d (3 or 5) + GS V 1
+  tailingLine?: boolean;// appends 3 LF (or uses ESC d 5 when cut=true)
+}
+```
+
+---
+
+## Supported USB Interfaces & Hardware Architecture
+
+- **Endpoint Priority**:
+  1. `USB_CLASS_PRINTER` (7) + `BULK OUT`
+  2. `USB_CLASS_CDC_DATA` (10) or `USB_CLASS_VENDOR_SPEC` (255) + `BULK OUT`
+  3. Any other interface + `BULK OUT`
+  4. Fallback non-control `OUT`
+- **Serial Virtual COM Auto-Init**:
+  - `USB_CLASS_CDC_DATA`: claims paired `USB_CLASS_COMM` control interface and sends `SET_LINE_CODING` (115200 8N1) + `SET_CONTROL_LINE_STATE` (DTR=1, RTS=1).
+  - Silicon Labs CP210x (`VID 0x10C4`): sends `IFC_ENABLE` (1) + `SET_MHS` (DTR=1, RTS=1).
+- **Transfer Engine**:
+  - Chunks aligned to `endpoint.maxPacketSize` (up to 1024 bytes), 8000ms timeout, `offset += bytesTransferred` partial-write handling, automatic retries on `0`-byte / transient errors.
+  - All jobs serialized on a single-thread `ExecutorService`.
+
+---
+
+## ESC/POS `commands` Reference
+
+```ts
+import { commands } from 'react-native-printer-usb';
+
+commands.horizontal_line.hr_58mm   // 34 '=' chars
+commands.horizontal_line.hr2_58mm  // 34 '*' chars
+commands.horizontal_line.hr3_58mm  // 34 '-' chars
+commands.horizontal_line.hr_80mm   // 48 '=' chars
+commands.horizontal_line.hr2_80mm  // 48 '*' chars
+commands.horizontal_line.hr3_80mm  // 48 '-' chars
+
+commands.hardware.hw_init          // '\x1b\x40' (ESC @)
+commands.hardware.hw_select        // '\x1b\x3d\x01'
+commands.hardware.hw_reset         // '\x1b\x3f\x0a\x00'
+
+commands.cash_drawer.cd_kick_2     // '\x1b\x70\x00' (append on/off pulse e.g. '\x19\xfa')
+commands.cash_drawer.cd_kick_5     // '\x1b\x70\x01'
+
+commands.paper.paper_full_cut      // '\x1d\x56\x00'
+commands.paper.paper_part_cut      // '\x1d\x56\x01'
+commands.paper.paper_cut_a         // '\x1d\x56\x41'
+commands.paper.paper_cut_b         // '\x1d\x56\x42'
+
+commands.text_format.txt_bold_on       // '\x1b\x45\x01'
+commands.text_format.txt_bold_off      // '\x1b\x45\x00'
+commands.text_format.txt_underl_on     // '\x1b\x2d\x01'
+commands.text_format.txt_underl2_on    // '\x1b\x2d\x02'
+commands.text_format.txt_underl_off    // '\x1b\x2d\x00'
+commands.text_format.txt_font_a        // '\x1b\x4d\x00'
+commands.text_format.txt_font_b        // '\x1b\x4d\x01'
+commands.text_format.txt_font_c        // '\x1b\x4d\x02'
+commands.text_format.txt_align_lt      // '\x1b\x61\x00'
+commands.text_format.txt_align_ct      // '\x1b\x61\x01'
+commands.text_format.txt_align_rt      // '\x1b\x61\x02'
+commands.text_format.txt_custom_size(w, h) // w,h in 1..8 -> GS ! byte
+```
+
+---
+
+## Production Recipes
+
+### Recipe 1: Complete 58mm / 80mm Receipt with QR Code & Cut
+```ts
+import {
+  getList,
+  printText,
+  qrCode,
+  printCut,
+  codepages,
+  commands,
+} from 'react-native-printer-usb';
+
+export async function printReceipt(productId: number, rollMm: 58 | 80 = 80) {
+  const hr =
+    rollMm === 58
+      ? commands.horizontal_line.hr3_58mm
+      : commands.horizontal_line.hr3_80mm;
+
+  const header = await printText({
+    text: 'MINHA LOJA LTDA',
+    productId,
+    align: 'center',
+    bold: true,
+    size: 2,
+    codepage: codepages.CP850,
+  });
+  if (!header.success) return header;
+
+  const body = await printText({
+    text: `${hr}\n1x Café Expresso         R$ 8,00\n1x Pão de Queijo         R$ 7,00\n${hr}\nTOTAL:                  R$ 15,00`,
+    productId,
+    align: 'left',
+    codepage: codepages.CP850,
+  });
+  if (!body.success) return body;
+
+  const qr = await qrCode({
+    text: 'https://example.com/nfce/12345',
+    productId,
+    size: 6,
+    align: 'center',
+  });
+  if (!qr.success) return qr;
+
+  return printCut(true, false, productId);
+}
+```
+
+### Recipe 2: Open Cash Drawer via `sendRawData`
+```ts
+import { sendRawData, commands } from 'react-native-printer-usb';
+
+export async function openCashDrawer(productId: number) {
+  // ESC p 0 25 250 (pin 2 pulse)
+  return sendRawData({
+    productId,
+    text: `${commands.cash_drawer.cd_kick_2}\x19\xfa`,
+  });
+}
+```
+
+### Recipe 3: Print Logo PNG (with transparency) + HTML Receipt
+```ts
+import { printImageBase64, printHtml, printCut } from 'react-native-printer-usb';
+
+export async function printHtmlReceipt(
+  productId: number,
+  logoBase64: string,
+  rollMm: 58 | 80 = 80
+) {
+  await printImageBase64({
+    base64Image: logoBase64,
+    productId,
+    align: 'center',
+    pageWidth: rollMm,
+  });
+
+  await printHtml({
+    html: `<!DOCTYPE html><html><body style="margin:0;padding:8px;background:#fff;color:#000;font-family:monospace;">
+      <h2 style="text-align:center;margin:0;">PEDIDO #42</h2>
+      <p style="font-size:18px;">Cliente: João Silva</p>
+      <p style="font-size:20px;font-weight:bold;text-align:right;">Total: R$ 45,90</p>
+    </body></html>`,
+    productId,
+    pageWidth: rollMm,
+    align: 'center',
+  });
+
+  return printCut(true, false, productId);
+}
+```
+
+### Recipe 4: Using DantSu Engine as Alternative / Fallback
+```ts
+import { printText, printCut, codepages } from 'react-native-printer-usb';
+
+export async function printWithDantsu(productId: number, rollMm: 58 | 80 = 80) {
+  const is80 = rollMm === 80;
+  return printText({
+    text: 'Teste DantSu\nAcentos: áéíóú çãõ',
+    productId,
+    align: 'center',
+    bold: true,
+    codepage: codepages.WPC1252,
+    cut: true,
+    tailingLine: true,
+    engine: 'dantsu',
+    printerDpi: 203,
+    printerWidthMm: is80 ? 72 : 48,
+    printerCharsPerLine: is80 ? 48 : 32,
+  });
+}
+```
+
+### Recipe 5: Error Diagnostics & Recovery
+```ts
+import { reset, getErrorLogs, clearErrorLogs } from 'react-native-printer-usb';
+
+export async function recoverAndReadLogs(productId: number) {
+  const logs = await getErrorLogs();
+  const resetResult = await reset(productId);
+  return { logs, resetResult };
+}
+```

@@ -4,6 +4,9 @@
   "description": "React Native module to print on USB thermal printers",
   "main": "./lib/module/index.js",
   "types": "./lib/typescript/src/index.d.ts",
+  "bin": {
+    "react-native-printer-usb-mcp": "./mcp/server.mjs"
+  },
   "exports": {
     ".": {
       "source": "./src/index.tsx",
@@ -18,6 +21,9 @@
     "android",
     "ios",
     "cpp",
+    "mcp",
+    "llms.txt",
+    "context7.json",
     "*.podspec",
     "react-native.config.js",
     "!ios/build",
