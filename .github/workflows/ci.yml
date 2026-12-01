@@ -90,7 +90,7 @@ jobs:
           /bin/bash -c "yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null"
 
       - name: Grant execute permission for gradlew
-        run: chmod +x ./gradlew
+        run: chmod +x ./example/android/gradlew
 
       - name: Cache Gradle
         if: env.turbo_cache_hit != 1

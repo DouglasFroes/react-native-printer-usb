@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,6 +11,10 @@ import {
 } from 'react-native';
 import {
   barCode,
+  clearErrorLogs,
+  codepages,
+  commands,
+  getErrorLogs,
   getList,
   printCut,
   printHtml,
@@ -19,25 +24,39 @@ import {
   qrCode,
   reset,
   sendRawData,
+  type PrinterEngine,
+  type PrinterResult,
+  type UsbDeviceInfo,
 } from 'react-native-printer-usb';
-import { commands } from '../../src/utils/commands';
 import { imageBase64 } from './img64';
+
+type CodepageKey = keyof typeof codepages;
+const CODEPAGE_KEYS: CodepageKey[] = [
+  'CP850',
+  'PC860',
+  'WPC1252',
+  'PC437',
+  'PC858',
+];
 
 function AppButton({
   title,
   onPress,
   color,
   disabled,
+  compact,
 }: {
   title: string;
   onPress: () => void;
   color?: string;
   disabled?: boolean;
+  compact?: boolean;
 }) {
   return (
     <TouchableOpacity
       style={[
         styles.button,
+        compact && styles.buttonCompact,
         color ? { backgroundColor: color } : {},
         disabled && styles.buttonDisabled,
       ]}
@@ -45,7 +64,9 @@ function AppButton({
       activeOpacity={0.7}
       disabled={disabled}
     >
-      <Text style={styles.buttonText}>{title}</Text>
+      <Text style={[styles.buttonText, compact && styles.buttonTextCompact]}>
+        {title}
+      </Text>
     </TouchableOpacity>
   );
 }
@@ -55,7 +76,7 @@ function DeviceCard({
   selected,
   onSelect,
 }: {
-  device: any;
+  device: UsbDeviceInfo;
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -88,18 +109,13 @@ function DeviceCard({
           <Text style={styles.deviceValue}>{device.manufacturerName}</Text>
         </View>
       ) : null}
-      {device.serialNumber ? (
-        <View style={styles.deviceInfoRow}>
-          <Text style={styles.deviceInfoLabel}>Serial:</Text>
-          <Text style={styles.deviceValue}>{device.serialNumber}</Text>
-        </View>
-      ) : null}
       <View style={styles.selectButtonWrapper}>
         <AppButton
           title={selected ? 'Selecionado' : 'Selecionar'}
           onPress={onSelect}
-          color={selected ? '#1976d2' : '#888'}
+          color={selected ? '#1976d2' : '#757575'}
           disabled={selected}
+          compact
         />
       </View>
     </View>
@@ -107,258 +123,275 @@ function DeviceCard({
 }
 
 export default function App() {
-  const [devices, setDevices] = useState<any[]>([]);
+  const [devices, setDevices] = useState<UsbDeviceInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [printResult, setPrintResult] = useState<string | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<number | null>(
     null
   );
 
-  const [textToPrint, setTextToPrint] = useState<string>('Hello, World!');
-  const [htmlToPrint, setHtmlToPrint] = useState<string>('');
-  const [htmlToHeight, setHtmlToHeight] = useState<string>('350');
+  // Configurações v2.0.0
+  const [engine, setEngine] = useState<PrinterEngine>('custom');
+  const [rollMm, setRollMm] = useState<58 | 80>(80);
+  const [codepageKey, setCodepageKey] = useState<CodepageKey>('CP850');
 
-  const refreshDevices = async () => {
+  const [textToPrint, setTextToPrint] = useState<string>(
+    'Olá, mundo! Café Maçã Pão Çãõé'
+  );
+  const [codeValue, setCodeValue] = useState<string>('7891234567890');
+  const [htmlToPrint, setHtmlToPrint] = useState<string>('');
+  const [htmlToHeight, setHtmlToHeight] = useState<string>('');
+  const [errorLogs, setErrorLogs] = useState<string | null>(null);
+
+  const engineOptions =
+    engine === 'dantsu'
+      ? {
+          engine,
+          printerDpi: 203,
+          printerWidthMm: rollMm === 80 ? 72 : 48,
+          printerCharsPerLine: rollMm === 80 ? 48 : 32,
+        }
+      : { engine };
+
+  const formatResult = (okLabel: string, result: PrinterResult) =>
+    result.success
+      ? okLabel
+      : `Erro: ${result.message || 'Falha desconhecida'}`;
+
+  const runWithSelectedDevice = async (
+    actionLabel: string,
+    fn: (productId: number) => Promise<PrinterResult>
+  ) => {
+    if (selectedProductId == null) {
+      setPrintResult('Selecione um dispositivo USB primeiro.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await fn(selectedProductId);
+      setPrintResult(formatResult(actionLabel, result));
+    } catch (e: any) {
+      setPrintResult(`Erro inesperado: ${e?.message || String(e)}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const refreshDevices = () => {
     setLoading(true);
     try {
       const list = getList();
       setDevices(list);
-    } catch (e) {
+      if (list.length > 0 && selectedProductId == null) {
+        setSelectedProductId(list[0]!.productId);
+      }
+    } catch {
       setDevices([]);
     }
     setLoading(false);
   };
 
-  const handlePrint = async () => {
-    if (selectedProductId == null) {
-      setPrintResult('Selecione um dispositivo para imprimir.');
-      return;
-    }
-    setLoading(true);
-    try {
-      console.log('Selected Product ID:', selectedProductId);
-      const result = await printText({
-        text: 'Hello, World!\nImpressao de texto com React Native USB Printer\n',
+  const handlePrint = () =>
+    runWithSelectedDevice(
+      `Texto impresso (${engine} / ${codepageKey})!`,
+      (productId) =>
+        printText({
+          ...engineOptions,
+          text: `${textToPrint}\nMotor: ${engine} | Bobina: ${rollMm}mm | ${codepageKey}`,
+          align: 'center',
+          bold: true,
+          size: 1,
+          codepage: codepages[codepageKey],
+          productId,
+          cut: true,
+          beep: false,
+          tailingLine: true,
+        })
+    );
+
+  const handleFullReceipt = () =>
+    runWithSelectedDevice('Cupom completo impresso!', async (productId) => {
+      const hr =
+        rollMm === 58
+          ? commands.horizontal_line.hr3_58mm
+          : commands.horizontal_line.hr3_80mm;
+
+      const r1 = await printText({
+        ...engineOptions,
+        text: 'CAFETERIA CENTRAL',
         align: 'center',
-        productId: selectedProductId,
-        cut: true,
-        beep: false,
-        tailingLine: true,
+        bold: true,
+        size: 2,
+        codepage: codepages[codepageKey],
+        productId,
       });
-      console.log('Print Result:', result);
-      setPrintResult(
-        result.success
-          ? 'Texto impresso com sucesso!'
-          : 'Erro: ' + (result.message || '')
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+      if (!r1.success) return r1;
 
-  const handlePrintCut = async () => {
-    if (selectedProductId == null) {
-      setPrintResult('Selecione um dispositivo para cortar.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const result = await printCut(true, true, selectedProductId);
-      setPrintResult(
-        result.success ? 'Corte realizado!' : 'Erro: ' + (result.message || '')
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+      const r2 = await printText({
+        ...engineOptions,
+        text: `${hr}\n1x Café Expresso         R$ 8,00\n1x Pão de Queijo         R$ 7,00\n${hr}\nTOTAL:                  R$ 15,00`,
+        align: 'left',
+        codepage: codepages[codepageKey],
+        productId,
+      });
+      if (!r2.success) return r2;
 
-  const handleBarCode = async () => {
-    if (selectedProductId == null) {
-      setPrintResult('Selecione um dispositivo para código de barras.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const result = await barCode({
-        text: textToPrint,
+      const r3 = await qrCode({
+        ...engineOptions,
+        text: `https://example.com/pedido/${Date.now()}`,
+        size: 6,
+        align: 'center',
+        productId,
+      });
+      if (!r3.success) return r3;
+
+      return printCut(true, false, productId, engine);
+    });
+
+  const handlePrintCut = () =>
+    runWithSelectedDevice('Corte realizado!', (productId) =>
+      printCut(true, true, productId, engine)
+    );
+
+  const handleBarCode = () =>
+    runWithSelectedDevice('Código de barras impresso!', (productId) =>
+      barCode({
+        ...engineOptions,
+        text: codeValue,
         width: 2,
         height: 80,
-        productId: selectedProductId,
-      });
-      setPrintResult(
-        result.success
-          ? 'Código de barras impresso!'
-          : 'Erro: ' + (result.message || '')
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+        productId,
+      })
+    );
 
-  const handleQrCode = async () => {
-    if (selectedProductId == null) {
-      setPrintResult('Selecione um dispositivo para QR Code.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const result = await qrCode({
-        text: textToPrint,
+  const handleQrCode = () =>
+    runWithSelectedDevice('QR Code impresso!', (productId) =>
+      qrCode({
+        ...engineOptions,
+        text: codeValue,
         size: 6,
-        productId: selectedProductId,
         align: 'center',
-      });
-      setPrintResult(
-        result.success ? 'QR Code impresso!' : 'Erro: ' + (result.message || '')
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+        productId,
+      })
+    );
 
-  const handleReset = async () => {
-    if (selectedProductId == null) {
-      setPrintResult('Selecione um dispositivo para desligar.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const result = await reset(selectedProductId);
-      setPrintResult(
-        result.success
-          ? 'Comando de desligar enviado!'
-          : 'Erro: ' + (result.message || '')
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+  const handleReset = () =>
+    runWithSelectedDevice('Reset executado!', (productId) => reset(productId));
 
-  const handlePrintImageBase64 = async () => {
-    if (selectedProductId == null) {
-      setPrintResult('Selecione um dispositivo para imagem base64.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const result = await printImageBase64({
+  const handlePrintImageBase64 = () =>
+    runWithSelectedDevice('Imagem (base64) impressa!', (productId) =>
+      printImageBase64({
+        ...engineOptions,
         base64Image: imageBase64,
         align: 'center',
-        productId: selectedProductId,
-      });
-      setPrintResult(
-        result.success
-          ? 'Imagem (base64) impressa!'
-          : 'Erro: ' + (result.message || '')
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+        pageWidth: rollMm,
+        productId,
+      })
+    );
 
-  const handlePrintImageUri = async () => {
-    if (selectedProductId == null) {
-      setPrintResult('Selecione um dispositivo para imagem URI.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const imageUri = 'https://avatars.githubusercontent.com/u/194425997';
-      const result = await printImageUri({
-        imageUri,
+  const handlePrintImageUri = () =>
+    runWithSelectedDevice('Imagem (URI) impressa!', (productId) =>
+      printImageUri({
+        ...engineOptions,
+        imageUri: 'https://avatars.githubusercontent.com/u/194425997',
         align: 'center',
-        productId: selectedProductId,
-      });
-      setPrintResult(
-        result.success
-          ? 'Imagem (URI) impressa!'
-          : 'Erro: ' + (result.message || '')
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+        pageWidth: rollMm,
+        productId,
+      })
+    );
 
-  const handlePrintHtml = async () => {
+  const handlePrintHtml = () => {
     const html =
       htmlToPrint ||
       `<!DOCTYPE html>
 <html lang="pt-br">
-<body style="font-family: monospace; margin: 0; padding: 0; background: #fff;">
-    <div style="width: 100%; text-align: center; color: #000; font-size: 22px; font-weight: bold; margin-bottom: 8px; letter-spacing: 2px;">
-      Estacionamento
-    </div>
-    <div style="border-top: 1px dashed #000; margin: 8px 0 8px 0;"></div>
-    <div style="width: 100%; text-align: left; font-size: 15px; margin-bottom: 4px;">
-      <div style="display: flex; justify-content: space-between; color: #000;">
-        <span><b>Ticket:</b> ${Date.now()}</span>
-      </div>
-     </div>
-    <div style="border-top: 1px dashed #000; margin: 8px 0 8px 0;"></div>
-    <div style="width: 100%; text-align: left; font-size: 15px; margin-bottom: 4px; color: #000;">
-      <div><b>Tipo de Pagamento:</b>PIX / Dinheiro</div>
-    </div>
-    <div style="border-top: 1px dashed #000; margin: 8px 0 8px 0;"></div>
-    <div style="width: 100%; text-align: right; font-size: 18px; font-weight: bold; margin-bottom: 4px; color: #000;">
-      Valor Carro: R$ $15,00
-    </div>
-    <div style="width: 100%; text-align: right; font-size: 18px; font-weight: bold; margin-bottom: 4px; color: #000;">
-      Valor Moto: R$ $10,00
-    </div>
-    <div style="width: 100%; text-align: right; font-size: 13px; margin-bottom: 4px; color: #000;">
-      Data: ${new Date().toLocaleDateString('pt-BR')}
-    </div>
-    <div style="border-top: 1px dashed #000; margin: 12px 0 8px 0;"></div>
-    <div style="width: 100%; text-align: center; font-size: 14px; margin-top: 10px; letter-spacing: 1px; color: #000;">
-      ********** OBRIGADO **********<br/>
-    </div>
-  </body>
-</html>
-`;
+<body style="font-family: monospace; margin: 0; padding: 8px; background: #fff; color: #000;">
+  <div style="text-align: center; font-size: 22px; font-weight: bold; margin-bottom: 8px;">
+    Estacionamento
+  </div>
+  <div style="border-top: 1px dashed #000; margin: 8px 0;"></div>
+  <div style="font-size: 16px; margin-bottom: 4px;">
+    <b>Ticket:</b> ${Date.now()}
+  </div>
+  <div style="font-size: 16px; margin-bottom: 4px;">
+    <b>Pagamento:</b> PIX / Dinheiro
+  </div>
+  <div style="border-top: 1px dashed #000; margin: 8px 0;"></div>
+  <div style="text-align: right; font-size: 18px; font-weight: bold;">
+    Valor Carro: R$ 15,00
+  </div>
+  <div style="text-align: right; font-size: 14px;">
+    Data: ${new Date().toLocaleDateString('pt-BR')}
+  </div>
+  <div style="border-top: 1px dashed #000; margin: 10px 0;"></div>
+  <div style="text-align: center; font-size: 14px;">
+    ********** OBRIGADO **********
+  </div>
+</body>
+</html>`;
 
-    if (selectedProductId == null) {
-      setPrintResult('Selecione um dispositivo para HTML.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const result = await printHtml({
+    const parsedHeight = parseInt(htmlToHeight, 10);
+    return runWithSelectedDevice('HTML impresso!', (productId) =>
+      printHtml({
+        ...engineOptions,
         html,
         align: 'center',
-        htmlHeight: parseInt(htmlToHeight, 10) || 350,
-        productId: selectedProductId,
+        pageWidth: rollMm,
+        htmlHeight:
+          !Number.isNaN(parsedHeight) && parsedHeight > 0
+            ? parsedHeight
+            : undefined,
+        productId,
+      })
+    );
+  };
+
+  const handleSendRawData = () =>
+    runWithSelectedDevice('RAW enviado com sucesso!', (productId) => {
+      const hr =
+        rollMm === 58
+          ? commands.horizontal_line.hr3_58mm
+          : commands.horizontal_line.hr3_80mm;
+
+      const textPrint =
+        `${commands.hardware.hw_init}` +
+        `${commands.text_format.txt_align_ct}${commands.text_format.txt_font_a}${commands.text_format.txt_bold_on}` +
+        `TESTE RAW v2.0.0${commands.text_format.txt_bold_off}\n` +
+        `${hr}\n` +
+        `${commands.text_format.txt_align_lt}${commands.text_format.txt_font_b}Fonte B - Linha de teste\n` +
+        `${commands.text_format.txt_font_a}Cafe Maca C N u\n`;
+
+      return sendRawData({
+        productId,
+        text: textPrint,
+        cut: true,
+        tailingLine: true,
       });
-      setPrintResult(
-        result.success ? 'HTML impresso!' : 'Erro: ' + (result.message || '')
-      );
+    });
+
+  const handleOpenCashDrawer = () =>
+    runWithSelectedDevice('Pulso de gaveta enviado!', (productId) =>
+      sendRawData({
+        productId,
+        text: `${commands.cash_drawer.cd_kick_2}\x19\xfa`,
+      })
+    );
+
+  const handleLoadLogs = async () => {
+    setLoading(true);
+    try {
+      const logs = await getErrorLogs();
+      setErrorLogs(logs || '(Nenhum erro registrado)');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleSendRawData = async () => {
-    if (selectedProductId == null) {
-      setPrintResult('Selecione um dispositivo para enviar RAW.');
-      return;
-    }
+  const handleClearLogs = async () => {
     setLoading(true);
     try {
-      const textPrint = `${commands.text_format.txt_align_ct}${commands.text_format.txt_font_a}${commands.text_format.txt_bold_on}DSF${commands.text_format.txt_bold_off}
-        ${commands.text_format.txt_font_b}TEST
-        ${commands.text_format.txt_font_a}Dodo
-        ${commands.text_format.txt_align_lt}${commands.text_format.txt_font_a}Café Maçã Ç Ñ ü \n`;
-
-      const result = await sendRawData({
-        productId: selectedProductId,
-        text: textPrint,
-        cut: true,
-        tailingLine: true,
-      });
-      setPrintResult(
-        result.success
-          ? 'RAW enviado com sucesso!'
-          : 'Erro: ' + (result.message || '')
-      );
+      await clearErrorLogs();
+      setErrorLogs('(Logs limpos)');
     } finally {
       setLoading(false);
     }
@@ -366,135 +399,248 @@ export default function App() {
 
   useEffect(() => {
     refreshDevices();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
-    <View style={styles.container}>
-      {/* Loading overlay */}
+    <SafeAreaView style={styles.safeArea}>
       {loading && (
         <View style={styles.loadingOverlay}>
           <ActivityIndicator size="large" color="#1976d2" />
         </View>
       )}
 
-      <Text style={styles.title}>Impressora USB</Text>
-
-      {/* Inputs for custom text and HTML */}
-      <View style={styles.containerBlock}>
-        <Text style={styles.inputLabel}>Texto para imprimir</Text>
-        <TextInput
-          style={styles.textInput}
-          value={textToPrint}
-          onChangeText={setTextToPrint}
-          placeholder="Digite o texto a ser impresso"
-          returnKeyType="done"
-        />
-        <Text style={styles.inputLabel}>Altura do HTML</Text>
-        <TextInput
-          style={styles.textInput}
-          value={htmlToHeight}
-          onChangeText={setHtmlToHeight}
-          placeholder="Digite a altura do HTML"
-          keyboardType="numeric"
-          returnKeyType="done"
-        />
-      </View>
-
-      <View style={styles.containerBlock}>
-        <Text style={styles.inputLabel}>HTML para imprimir</Text>
-        <TextInput
-          style={styles.htmlInput}
-          value={htmlToPrint}
-          onChangeText={setHtmlToPrint}
-          placeholder="Cole o HTML que será impresso"
-          multiline
-          textAlignVertical="top"
-        />
-      </View>
-
-      <View style={styles.buttonRow}>
-        <AppButton
-          title={loading ? 'Buscando...' : 'Buscar USB'}
-          onPress={refreshDevices}
-          disabled={loading}
-          color="#1976d2"
-        />
-        <View style={styles.buttonSpacer} />
-        <AppButton
-          title="Imprimir texto"
-          onPress={handlePrint}
-          color="#388e3c"
-        />
-        <View style={styles.buttonSpacer} />
-        <AppButton title="Cortar" onPress={handlePrintCut} color="#ff9800" />
-        <View style={styles.buttonSpacer} />
-        <AppButton
-          title="Código de Barras"
-          onPress={handleBarCode}
-          color="#6a1b9a"
-        />
-        <View style={styles.buttonSpacer} />
-        <AppButton title="QR Code" onPress={handleQrCode} color="#0288d1" />
-        <View style={styles.buttonSpacer} />
-        <View style={styles.buttonSpacer} />
-        <AppButton title="Reset" onPress={handleReset} color="#b71c1c" />
-        <View style={styles.buttonSpacer} />
-        <AppButton
-          title="Imagem Base64"
-          onPress={handlePrintImageBase64}
-          color="#009688"
-        />
-        <View style={styles.buttonSpacer} />
-        <AppButton
-          title="Imagem URI"
-          onPress={handlePrintImageUri}
-          color="#8bc34a"
-        />
-        <View style={styles.buttonSpacer} />
-        <AppButton title="HTML" onPress={handlePrintHtml} color="#f44336" />
-        <View style={styles.buttonSpacer} />
-        <AppButton title="RAW" onPress={handleSendRawData} color="#607d8b" />
-        <View style={styles.buttonSpacer} />
-      </View>
-      {printResult && (
-        <Text
-          style={[
-            styles.result,
-            printResult.startsWith('Erro') ? styles.error : styles.success,
-          ]}
-        >
-          {printResult}
-        </Text>
-      )}
-
       <ScrollView
-        horizontal
-        style={styles.deviceList}
-        contentContainerStyle={styles.deviceListContent}
+        style={styles.scroll}
+        contentContainerStyle={styles.container}
       >
-        {devices.length === 0 && (
-          <Text style={styles.noDevice}>Nenhum dispositivo encontrado</Text>
-        )}
-        {devices.map((d, i) => (
-          <DeviceCard
-            key={i}
-            device={d}
-            selected={selectedProductId === d.productId}
-            onSelect={() => setSelectedProductId(d.productId)}
+        <Text style={styles.title}>Impressora USB v2.0.0</Text>
+
+        {/* Seção de dispositivos USB */}
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Dispositivos USB</Text>
+          <AppButton
+            title={loading ? 'Buscando...' : 'Buscar USB'}
+            onPress={refreshDevices}
+            disabled={loading}
+            color="#1976d2"
+            compact
           />
-        ))}
+        </View>
+
+        <ScrollView
+          horizontal
+          style={styles.deviceList}
+          contentContainerStyle={styles.deviceListContent}
+        >
+          {devices.length === 0 && (
+            <Text style={styles.noDevice}>Nenhum dispositivo encontrado</Text>
+          )}
+          {devices.map((d) => (
+            <DeviceCard
+              key={`${d.deviceId}-${d.productId}`}
+              device={d}
+              selected={selectedProductId === d.productId}
+              onSelect={() => setSelectedProductId(d.productId)}
+            />
+          ))}
+        </ScrollView>
+
+        {/* Configurações: Motor, Bobina e Codepage */}
+        <View style={styles.containerBlock}>
+          <Text style={styles.inputLabel}>Motor de Impressão</Text>
+          <View style={styles.chipRow}>
+            {(['custom', 'dantsu'] as PrinterEngine[]).map((eng) => (
+              <TouchableOpacity
+                key={eng}
+                style={[styles.chip, engine === eng && styles.chipActive]}
+                onPress={() => setEngine(eng)}
+              >
+                <Text
+                  style={[
+                    styles.chipText,
+                    engine === eng && styles.chipTextActive,
+                  ]}
+                >
+                  {eng}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <Text style={styles.inputLabel}>Largura da Bobina</Text>
+          <View style={styles.chipRow}>
+            {([58, 80] as const).map((mm) => (
+              <TouchableOpacity
+                key={mm}
+                style={[styles.chip, rollMm === mm && styles.chipActive]}
+                onPress={() => setRollMm(mm)}
+              >
+                <Text
+                  style={[
+                    styles.chipText,
+                    rollMm === mm && styles.chipTextActive,
+                  ]}
+                >
+                  {mm}mm ({mm === 58 ? '384px' : '576px'})
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <Text style={styles.inputLabel}>Codepage (Acentos)</Text>
+          <View style={styles.chipRow}>
+            {CODEPAGE_KEYS.map((key) => (
+              <TouchableOpacity
+                key={key}
+                style={[styles.chip, codepageKey === key && styles.chipActive]}
+                onPress={() => setCodepageKey(key)}
+              >
+                <Text
+                  style={[
+                    styles.chipText,
+                    codepageKey === key && styles.chipTextActive,
+                  ]}
+                >
+                  {key} ({codepages[key]})
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+
+        {/* Campos de entrada */}
+        <View style={styles.containerBlock}>
+          <Text style={styles.inputLabel}>Texto para imprimir</Text>
+          <TextInput
+            style={styles.textInput}
+            value={textToPrint}
+            onChangeText={setTextToPrint}
+            placeholder="Digite o texto a ser impresso"
+            returnKeyType="done"
+          />
+          <Text style={styles.inputLabel}>Valor Barcode / QR Code</Text>
+          <TextInput
+            style={styles.textInput}
+            value={codeValue}
+            onChangeText={setCodeValue}
+            placeholder="Ex: 7891234567890"
+            returnKeyType="done"
+          />
+          <Text style={styles.inputLabel}>
+            Altura do HTML em px (vazio = automático)
+          </Text>
+          <TextInput
+            style={styles.textInput}
+            value={htmlToHeight}
+            onChangeText={setHtmlToHeight}
+            placeholder="Automático (deixe vazio)"
+            keyboardType="numeric"
+            returnKeyType="done"
+          />
+          <Text style={styles.inputLabel}>HTML customizado (opcional)</Text>
+          <TextInput
+            style={styles.htmlInput}
+            value={htmlToPrint}
+            onChangeText={setHtmlToPrint}
+            placeholder="Cole HTML aqui ou deixe vazio para usar o ticket padrão"
+            multiline
+            textAlignVertical="top"
+          />
+        </View>
+
+        {printResult && (
+          <Text
+            style={[
+              styles.result,
+              printResult.startsWith('Erro') ? styles.error : styles.success,
+            ]}
+          >
+            {printResult}
+          </Text>
+        )}
+
+        {/* Botões de ações */}
+        <View style={styles.buttonRow}>
+          <AppButton
+            title="Imprimir Texto"
+            onPress={handlePrint}
+            color="#388e3c"
+          />
+          <AppButton
+            title="Cupom Completo"
+            onPress={handleFullReceipt}
+            color="#2e7d32"
+          />
+          <AppButton title="Cortar" onPress={handlePrintCut} color="#ff9800" />
+          <AppButton
+            title="Código de Barras"
+            onPress={handleBarCode}
+            color="#6a1b9a"
+          />
+          <AppButton title="QR Code" onPress={handleQrCode} color="#0288d1" />
+          <AppButton
+            title="Imagem Base64"
+            onPress={handlePrintImageBase64}
+            color="#009688"
+          />
+          <AppButton
+            title="Imagem URI"
+            onPress={handlePrintImageUri}
+            color="#689f38"
+          />
+          <AppButton title="HTML" onPress={handlePrintHtml} color="#f44336" />
+          <AppButton title="RAW" onPress={handleSendRawData} color="#607d8b" />
+          <AppButton
+            title="Abrir Gaveta"
+            onPress={handleOpenCashDrawer}
+            color="#5d4037"
+          />
+          <AppButton title="Reset" onPress={handleReset} color="#b71c1c" />
+        </View>
+
+        {/* Diagnóstico e Logs */}
+        <View style={styles.containerBlock}>
+          <Text style={styles.sectionTitle}>Diagnóstico (Logs Nativos)</Text>
+          <View style={styles.buttonRow}>
+            <AppButton
+              title="Ver Logs"
+              onPress={handleLoadLogs}
+              color="#455a64"
+              compact
+            />
+            <AppButton
+              title="Limpar Logs"
+              onPress={handleClearLogs}
+              color="#9e9e9e"
+              compact
+            />
+          </View>
+          {errorLogs !== null && (
+            <View style={styles.logsBox}>
+              <Text style={styles.logsText} selectable>
+                {errorLogs}
+              </Text>
+            </View>
+          )}
+        </View>
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  safeArea: {
     flex: 1,
-    alignItems: 'center',
-    padding: 20,
     backgroundColor: '#f5f6fa',
-    width: '100%',
+  },
+  scroll: {
+    flex: 1,
+  },
+  container: {
+    alignItems: 'center',
+    padding: 16,
+    paddingBottom: 40,
   },
   loadingOverlay: {
     position: 'absolute',
@@ -508,49 +654,90 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   title: {
-    fontSize: 26,
+    fontSize: 24,
     fontWeight: 'bold',
     color: '#222',
-    marginTop: 24,
-    marginBottom: 16,
-    letterSpacing: 1,
+    marginTop: 8,
+    marginBottom: 14,
+  },
+  sectionHeader: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  sectionTitle: {
+    fontSize: 17,
+    fontWeight: 'bold',
+    color: '#333',
+    marginBottom: 8,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#b0bec5',
+    backgroundColor: '#fff',
+  },
+  chipActive: {
+    backgroundColor: '#1976d2',
+    borderColor: '#1976d2',
+  },
+  chipText: {
+    color: '#333',
+    fontWeight: '600',
+    fontSize: 13,
+  },
+  chipTextActive: {
+    color: '#fff',
   },
   buttonRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    marginBottom: 18,
+    marginVertical: 10,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
   },
-  buttonSpacer: {
-    width: 0, // Remove espaçamento horizontal extra
-    height: 8, // Espaço vertical entre linhas
-  },
   button: {
-    width: 180,
-    height: 44,
-    margin: 4,
-    borderRadius: 24,
-    overflow: 'hidden',
+    minWidth: 155,
+    height: 42,
+    paddingHorizontal: 14,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  buttonCompact: {
+    minWidth: 110,
+    height: 36,
+    paddingHorizontal: 12,
   },
   buttonText: {
     color: '#fff',
     fontWeight: 'bold',
-    fontSize: 16,
-    letterSpacing: 0.5,
+    fontSize: 14,
+  },
+  buttonTextCompact: {
+    fontSize: 13,
   },
   buttonDisabled: {
     opacity: 0.5,
   },
   result: {
-    marginTop: 10,
-    fontSize: 16,
+    width: '100%',
+    marginVertical: 8,
+    fontSize: 15,
     fontWeight: 'bold',
-    padding: 8,
-    borderRadius: 6,
+    padding: 10,
+    borderRadius: 8,
     textAlign: 'center',
   },
   error: {
@@ -560,40 +747,32 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   success: {
-    color: '#388e3c',
+    color: '#2e7d32',
     backgroundColor: '#e8f5e9',
-    borderColor: '#388e3c',
+    borderColor: '#2e7d32',
     borderWidth: 1,
   },
   deviceList: {
-    maxHeight: 340,
     width: '100%',
-    marginTop: 10,
+    marginBottom: 14,
   },
   deviceListContent: {
-    paddingBottom: 30,
+    paddingVertical: 4,
     alignItems: 'center',
   },
   noDevice: {
-    marginTop: 20,
+    marginVertical: 14,
     color: '#888',
-    fontSize: 16,
-    textAlign: 'center',
+    fontSize: 15,
   },
   deviceCard: {
-    marginTop: 12,
-    marginHorizontal: 8,
-    padding: 16,
+    marginRight: 12,
+    padding: 14,
     borderWidth: 1,
     borderRadius: 12,
     borderColor: '#b0bec5',
     backgroundColor: '#fff',
-    width: 320,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    elevation: 2,
+    width: 280,
   },
   deviceCardSelected: {
     borderColor: '#1976d2',
@@ -603,13 +782,13 @@ const styles = StyleSheet.create({
     shadowColor: '#1976d2',
     shadowOpacity: 0.18,
     shadowRadius: 8,
-    elevation: 6,
+    elevation: 4,
   },
   deviceTitle: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: 'bold',
     color: '#1976d2',
-    marginBottom: 8,
+    marginBottom: 6,
     textAlign: 'center',
   },
   deviceInfoRow: {
@@ -618,15 +797,14 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   deviceInfoLabel: {
-    fontSize: 15,
+    fontSize: 14,
     color: '#333',
     fontWeight: '600',
-    minWidth: 90,
   },
   deviceValue: {
     fontWeight: 'bold',
     color: '#222',
-    fontSize: 15,
+    fontSize: 14,
   },
   selectButtonWrapper: {
     marginTop: 10,
@@ -634,21 +812,24 @@ const styles = StyleSheet.create({
   },
   textInput: {
     width: '100%',
-    height: 44,
+    height: 42,
     paddingHorizontal: 12,
+    marginBottom: 10,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#cfd8dc',
     backgroundColor: '#fff',
+    color: '#222',
   },
   htmlInput: {
     width: '100%',
-    height: 160,
-    padding: 12,
+    height: 110,
+    padding: 10,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#cfd8dc',
     backgroundColor: '#fff',
+    color: '#222',
   },
   containerBlock: {
     width: '100%',
@@ -657,5 +838,19 @@ const styles = StyleSheet.create({
   inputLabel: {
     marginBottom: 6,
     fontWeight: '600',
+    color: '#333',
+    fontSize: 14,
+  },
+  logsBox: {
+    width: '100%',
+    backgroundColor: '#1e1e1e',
+    borderRadius: 8,
+    padding: 12,
+    marginTop: 6,
+  },
+  logsText: {
+    color: '#d4d4d4',
+    fontFamily: 'monospace',
+    fontSize: 12,
   },
 });
