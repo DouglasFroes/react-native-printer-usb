@@ -1,3 +1,5 @@
 *.pbxproj -text
 # specific for windows script files
 *.bat text eol=crlf
+mcp/server.mjs text eol=lf
+example/android/gradlew text eol=lf
