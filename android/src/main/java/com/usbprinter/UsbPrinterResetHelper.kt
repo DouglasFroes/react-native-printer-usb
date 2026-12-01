@@ -11,6 +11,9 @@ object UsbPrinterResetHelper {
     fun reset(context: Context, device: UsbDevice): WritableMap {
         Log.d(TAG, "Iniciando operação de reset")
 
+        // Descarta qualquer conexão em cache no pool para forçar reabertura limpa da interface USB
+        UsbConnectionHelper.invalidateDevice(device.deviceId)
+
         val connectionData = UsbConnectionHelper.establishPrinterConnection(context, device, sendInit = false)
         if (connectionData == null) {
             return UsbConnectionHelper.createErrorResponse("Falha ao conectar com a impressora para reset")

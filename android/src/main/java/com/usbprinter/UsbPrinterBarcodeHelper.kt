@@ -34,12 +34,7 @@ object UsbPrinterBarcodeHelper {
             return UsbConnectionHelper.createErrorResponse("Código de barras excede o limite de 253 caracteres do protocolo ESC/POS")
         }
 
-        val connectionData = UsbConnectionHelper.establishPrinterConnection(context, device)
-        if (connectionData == null) {
-            return UsbConnectionHelper.createErrorResponse("Falha ao conectar com a impressora para código de barras")
-        }
-
-        try {
+        return try {
             val commands = mutableListOf<Byte>()
 
             // Alinhamento central por padrão para códigos de barras
@@ -63,24 +58,22 @@ object UsbPrinterBarcodeHelper {
             commands.addAll(listOf(0x1B, 0x61, 0x00, 0x0A, 0x0A).map { it.toByte() })
 
             Log.i(TAG, "Enviando ${commands.size} bytes para impressão de código de barras")
-            val success = UsbConnectionHelper.sendDataInChunks(
-                connectionData.connection,
-                connectionData.endpoint,
+            val success = UsbConnectionHelper.sendWithPooledConnection(
+                context,
+                device,
                 commands.toByteArray(),
-                context
+                sendInit = true
             )
 
-            return if (success) {
+            if (success) {
                 UsbConnectionHelper.createSuccessResponse("Código de barras impresso com sucesso")
             } else {
-                UsbConnectionHelper.createErrorResponse("Falha ao enviar dados do código de barras")
+                UsbConnectionHelper.createErrorResponse("Falha ao conectar ou enviar dados do código de barras")
             }
 
         } catch (e: Exception) {
             Logger.logError(context, TAG, "Erro ao imprimir código de barras", e)
-            return UsbConnectionHelper.createErrorResponse("Erro ao imprimir código de barras: ${e.localizedMessage}")
-        } finally {
-            UsbConnectionHelper.closeConnection(connectionData)
+            UsbConnectionHelper.createErrorResponse("Erro ao imprimir código de barras: ${e.localizedMessage}")
         }
     }
 }

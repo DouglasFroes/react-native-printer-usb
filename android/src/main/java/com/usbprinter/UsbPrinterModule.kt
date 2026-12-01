@@ -25,6 +25,11 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
   override fun invalidate() {
     super.invalidate()
     try {
+      UsbConnectionHelper.closeAllConnections(unregisterReceiver = true)
+    } catch (_: Exception) {
+      // Ignorar erros ao fechar conexões do pool
+    }
+    try {
       printerExecutor.shutdown()
     } catch (_: Exception) {
       // Ignorar erros ao desligar o executor

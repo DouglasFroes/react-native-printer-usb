@@ -15,13 +15,7 @@ object UsbPrinterCutHelper {
             return DantSuEngine.cut(context, tailingLine, beep, device)
         }
 
-        val connectionData = UsbConnectionHelper.establishPrinterConnection(context, device)
-        if (connectionData == null) {
-            Logger.logError(context, TAG, "Falha ao conectar com a impressora para corte")
-            return UsbConnectionHelper.createErrorResponse("Falha ao conectar com a impressora para corte")
-        }
-
-        try {
+        return try {
             val commands = mutableListOf<Byte>()
 
             // Adiciona beep se solicitado
@@ -35,25 +29,23 @@ object UsbPrinterCutHelper {
             UsbConnectionHelper.appendCutCommand(commands, extraFeed = tailingLine)
 
             Log.i(TAG, "Enviando ${commands.size} bytes para operação de corte")
-            val success = UsbConnectionHelper.sendDataInChunks(
-                connectionData.connection,
-                connectionData.endpoint,
+            val success = UsbConnectionHelper.sendWithPooledConnection(
+                context,
+                device,
                 commands.toByteArray(),
-                context
+                sendInit = true
             )
 
-            return if (success) {
+            if (success) {
                 UsbConnectionHelper.awaitCutMechanism()
                 UsbConnectionHelper.createSuccessResponse("Corte realizado com sucesso")
             } else {
-                UsbConnectionHelper.createErrorResponse("Falha ao enviar comando de corte")
+                UsbConnectionHelper.createErrorResponse("Falha ao conectar ou enviar comando de corte")
             }
 
         } catch (e: Exception) {
             Logger.logError(context, TAG, "Erro ao realizar corte", e)
-            return UsbConnectionHelper.createErrorResponse("Erro ao cortar: ${e.localizedMessage}")
-        } finally {
-            UsbConnectionHelper.closeConnection(connectionData)
+            UsbConnectionHelper.createErrorResponse("Erro ao cortar: ${e.localizedMessage}")
         }
     }
 }

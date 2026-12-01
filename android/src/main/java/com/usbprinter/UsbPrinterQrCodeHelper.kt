@@ -24,12 +24,7 @@ object UsbPrinterQrCodeHelper {
 
         Log.d(TAG, "Iniciando impressão de QR Code: '$text' (tamanho: $size, alinhamento: $align)")
 
-        val connectionData = UsbConnectionHelper.establishPrinterConnection(context, device)
-        if (connectionData == null) {
-            return UsbConnectionHelper.createErrorResponse("Falha ao conectar com a impressora para QR Code")
-        }
-
-        try {
+        return try {
             val commands = mutableListOf<Byte>()
 
             // Alinhamento
@@ -61,24 +56,22 @@ object UsbPrinterQrCodeHelper {
             commands.addAll(listOf(0x1B, 0x61, 0x00, 0x0A, 0x0A).map { it.toByte() })
 
             Log.i(TAG, "Enviando ${commands.size} bytes para impressão de QR Code")
-            val success = UsbConnectionHelper.sendDataInChunks(
-                connectionData.connection,
-                connectionData.endpoint,
+            val success = UsbConnectionHelper.sendWithPooledConnection(
+                context,
+                device,
                 commands.toByteArray(),
-                context
+                sendInit = true
             )
 
-            return if (success) {
+            if (success) {
                 UsbConnectionHelper.createSuccessResponse("QR Code impresso com sucesso")
             } else {
-                UsbConnectionHelper.createErrorResponse("Falha ao enviar dados do QR Code")
+                UsbConnectionHelper.createErrorResponse("Falha ao conectar ou enviar dados do QR Code")
             }
 
         } catch (e: Exception) {
             Logger.logError(context, TAG, "Erro ao imprimir QR Code", e)
-            return UsbConnectionHelper.createErrorResponse("Erro ao imprimir QR Code: ${e.localizedMessage}")
-        } finally {
-            UsbConnectionHelper.closeConnection(connectionData)
+            UsbConnectionHelper.createErrorResponse("Erro ao imprimir QR Code: ${e.localizedMessage}")
         }
     }
 }

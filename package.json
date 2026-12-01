@@ -1,6 +1,6 @@
 {
   "name": "react-native-printer-usb",
-  "version": "1.0.9",
+  "version": "2.0.0",
   "description": "React Native module to print on USB thermal printers",
   "main": "./lib/module/index.js",
   "types": "./lib/typescript/src/index.d.ts",

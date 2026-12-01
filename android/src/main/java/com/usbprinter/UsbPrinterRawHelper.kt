@@ -35,35 +35,28 @@ object UsbPrinterRawHelper {
             return UsbConnectionHelper.createErrorResponse("Dados base64 inválidos")
         }
 
-        // sendInit = false para respeitar integralmente os bytes brutos fornecidos pelo chamador
-        val connectionData = UsbConnectionHelper.establishPrinterConnection(context, device, sendInit = false)
-        if (connectionData == null) {
-            return UsbConnectionHelper.createErrorResponse("Falha ao conectar com a impressora para dados RAW")
-        }
-
-        try {
+        return try {
             Log.i(TAG, "Enviando ${rawBytes.size} bytes de dados RAW para impressora")
-            val success = UsbConnectionHelper.sendDataInChunks(
-                connectionData.connection,
-                connectionData.endpoint,
+            // sendInit = false para respeitar integralmente os bytes brutos fornecidos pelo chamador
+            val success = UsbConnectionHelper.sendWithPooledConnection(
+                context,
+                device,
                 rawBytes,
-                context
+                sendInit = false
             )
 
-            return if (success) {
+            if (success) {
                 if (containsCutCommand(rawBytes)) {
                     UsbConnectionHelper.awaitCutMechanism()
                 }
                 UsbConnectionHelper.createSuccessResponse("Dados RAW enviados com sucesso")
             } else {
-                UsbConnectionHelper.createErrorResponse("Falha ao enviar dados RAW")
+                UsbConnectionHelper.createErrorResponse("Falha ao conectar ou enviar dados RAW")
             }
 
         } catch (e: Exception) {
             Logger.logError(context, TAG, "Erro ao enviar dados RAW", e)
-            return UsbConnectionHelper.createErrorResponse("Erro ao enviar dados RAW: ${e.localizedMessage}")
-        } finally {
-            UsbConnectionHelper.closeConnection(connectionData)
+            UsbConnectionHelper.createErrorResponse("Erro ao enviar dados RAW: ${e.localizedMessage}")
         }
     }
 }

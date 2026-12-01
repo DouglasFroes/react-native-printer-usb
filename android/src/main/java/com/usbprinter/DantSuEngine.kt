@@ -38,41 +38,62 @@ object DantSuEngine {
         private val context: Context,
         private val device: UsbDevice
     ) : DeviceConnection() {
-        private var connectionData: UsbConnectionHelper.ConnectionData? = null
+        private var handle: UsbConnectionHelper.PooledHandle? = null
+        private var failed = false
 
-        override fun isConnected(): Boolean = connectionData != null
+        override fun isConnected(): Boolean = handle != null
 
         override fun connect(): DeviceConnection {
             if (isConnected()) return this
             // sendInit = false pois o próprio EscPosPrinter da DantSu já envia ESC @
-            val established = UsbConnectionHelper.establishPrinterConnection(context, device, sendInit = false)
+            val acquired = UsbConnectionHelper.acquireConnection(context, device, sendInit = false)
                 ?: throw EscPosConnectionException("Não foi possível abrir/reivindicar a interface USB da impressora")
-            connectionData = established
+            handle = acquired
+            failed = false
             data = ByteArray(0)
             return this
         }
 
         override fun disconnect(): DeviceConnection {
-            val current = connectionData
-            connectionData = null
+            val current = handle
+            handle = null
             data = ByteArray(0)
-            UsbConnectionHelper.closeConnection(current)
+            UsbConnectionHelper.releaseConnection(current, invalidate = failed)
             return this
         }
 
         override fun send(addWaitingTime: Int) {
-            val current = connectionData
+            var current = handle
                 ?: throw EscPosConnectionException("Conexão USB não está aberta")
             val payload = data ?: ByteArray(0)
             data = ByteArray(0)
             if (payload.isNotEmpty()) {
-                val ok = UsbConnectionHelper.sendDataInChunks(
-                    current.connection,
-                    current.endpoint,
+                var ok = UsbConnectionHelper.sendDataInChunks(
+                    current.connectionData.connection,
+                    current.connectionData.endpoint,
                     payload,
                     context
                 )
+                // Se a conexão reaproveitada do pool estava obsoleta, reabre e tenta novamente uma vez
+                if (!ok && current.wasReused) {
+                    Log.w(TAG, "Envio DantSu falhou em conexão reaproveitada; reconectando")
+                    UsbConnectionHelper.releaseConnection(current, invalidate = true)
+                    val refreshed = UsbConnectionHelper.acquireConnection(context, device, sendInit = false)
+                    if (refreshed != null) {
+                        handle = refreshed
+                        current = refreshed
+                        ok = UsbConnectionHelper.sendDataInChunks(
+                            current.connectionData.connection,
+                            current.connectionData.endpoint,
+                            payload,
+                            context
+                        )
+                    } else {
+                        handle = null
+                    }
+                }
                 if (!ok) {
+                    failed = true
                     throw EscPosConnectionException("Falha ao enviar ${payload.size} bytes para a impressora USB")
                 }
             }

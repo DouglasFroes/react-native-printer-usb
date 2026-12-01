@@ -25,13 +25,7 @@ object UsbPrinterTextHelper {
         val underline = options.optBoolean("underline")
         val tailingLine = options.optBoolean("tailingLine")
 
-        val connectionData = UsbConnectionHelper.establishPrinterConnection(context, device)
-        if (connectionData == null) {
-            Logger.logError(context, TAG, "Falha ao estabelecer conexao USB para texto")
-            return UsbConnectionHelper.createErrorResponse("Falha ao conectar com a impressora")
-        }
-
-        try {
+        return try {
             val commands = mutableListOf<Byte>()
 
             // Alinhamento
@@ -95,25 +89,22 @@ object UsbPrinterTextHelper {
             }
 
             Log.d(TAG, "Sending ${commands.size} bytes to thermal printer")
-            val success = UsbConnectionHelper.sendDataInChunks(
-                connectionData.connection,
-                connectionData.endpoint,
+            val success = UsbConnectionHelper.sendWithPooledConnection(
+                context,
+                device,
                 commands.toByteArray(),
-                context
+                sendInit = true
             )
 
-            return if (success) {
+            if (success) {
                 if (cut == true) UsbConnectionHelper.awaitCutMechanism()
                 UsbConnectionHelper.createSuccessResponse("Texto impresso com sucesso")
             } else {
-                UsbConnectionHelper.createErrorResponse("Falha ao enviar dados para a impressora")
+                UsbConnectionHelper.createErrorResponse("Falha ao conectar ou enviar dados para a impressora")
             }
-
         } catch (e: Exception) {
             Logger.logError(context, TAG, "Error printing text", e)
-            return UsbConnectionHelper.createErrorResponse("Erro ao imprimir: ${e.localizedMessage}")
-        } finally {
-            UsbConnectionHelper.closeConnection(connectionData)
+            UsbConnectionHelper.createErrorResponse("Erro ao imprimir: ${e.localizedMessage}")
         }
     }
 }

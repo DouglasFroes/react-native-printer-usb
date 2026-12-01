@@ -156,13 +156,7 @@ object UsbPrinterImageHelper {
             return DantSuEngine.printBitmap(context, options, device, bitmap, align)
         }
 
-        val connectionData = UsbConnectionHelper.establishPrinterConnection(context, device)
-        if (connectionData == null) {
-            Logger.logError(context, TAG, "Falha ao conectar com a impressora para imagem")
-            return UsbConnectionHelper.createErrorResponse("Falha ao conectar com a impressora para imagem")
-        }
-
-        try {
+        return try {
             val commands = ByteArrayOutputStream()
 
             // Configuração de alinhamento
@@ -182,23 +176,21 @@ object UsbPrinterImageHelper {
 
             val payload = commands.toByteArray()
             Log.d(TAG, "Sending compiled image commands of size ${payload.size} bytes")
-            val success = UsbConnectionHelper.sendDataInChunks(
-                connectionData.connection,
-                connectionData.endpoint,
+            val success = UsbConnectionHelper.sendWithPooledConnection(
+                context,
+                device,
                 payload,
-                context
+                sendInit = true
             )
 
-            return if (success) {
+            if (success) {
                 UsbConnectionHelper.createSuccessResponse("Imagem impressa com sucesso.")
             } else {
-                UsbConnectionHelper.createErrorResponse("Falha ao enviar os dados da imagem.")
+                UsbConnectionHelper.createErrorResponse("Falha ao conectar ou enviar os dados da imagem.")
             }
         } catch (e: Exception) {
             Logger.logError(context, TAG, "Error printing image", e)
-            return UsbConnectionHelper.createErrorResponse("Erro ao imprimir imagem: ${e.localizedMessage}")
-        } finally {
-            UsbConnectionHelper.closeConnection(connectionData)
+            UsbConnectionHelper.createErrorResponse("Erro ao imprimir imagem: ${e.localizedMessage}")
         }
     }
 }
