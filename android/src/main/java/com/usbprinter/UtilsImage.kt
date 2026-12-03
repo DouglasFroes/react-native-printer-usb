@@ -1,7 +1,6 @@
 package com.usbprinter
 
 import android.graphics.Bitmap
-import android.graphics.Color
 import java.io.ByteArrayOutputStream
 
 object UtilsImage {
@@ -22,44 +21,6 @@ object UtilsImage {
         }
         // Alinha para múltiplo de 8 para compatibilidade perfeita com comandos raster
         return (rawDots / 8) * 8
-    }
-
-    fun getBitmapResized(image: Bitmap, decreaseSizeBy: Float, imageWidth: Int, imageHeight: Int): Bitmap {
-        var imageWidthForResize = image.width
-        var imageHeightForResize = image.height
-        if (imageWidth > 0) {
-            imageWidthForResize = imageWidth
-        }
-        if (imageHeight > 0) {
-            imageHeightForResize = imageHeight
-        }
-        val targetW = (imageWidthForResize * decreaseSizeBy).toInt().coerceAtLeast(1)
-        val targetH = (imageHeightForResize * decreaseSizeBy).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(image, targetW, targetH, true)
-    }
-
-    fun getRGB(bmpOriginal: Bitmap, col: Int, row: Int): Int {
-        val pixel = bmpOriginal.getPixel(col, row)
-        val r = Color.red(pixel)
-        val g = Color.green(pixel)
-        val b = Color.blue(pixel)
-        return Color.rgb(r, g, b)
-    }
-
-    fun resizeTheImageForPrinting(image: Bitmap, imageWidth: Int, imageHeight: Int): Bitmap {
-        val width = image.width
-        val height = image.height
-        if (imageWidth > 0 || imageHeight > 0) {
-            if (imageWidth == width && (imageHeight <= 0 || imageHeight == height)) {
-                return image
-            }
-            return getBitmapResized(image, 1f, imageWidth, imageHeight)
-        }
-        if (width > DEFAULT_MAX_WIDTH_PX) {
-            val decreaseSizeBy = DEFAULT_MAX_WIDTH_PX.toFloat() / width
-            return getBitmapResized(image, decreaseSizeBy, 0, 0)
-        }
-        return image
     }
 
     /**
@@ -142,39 +103,5 @@ object UtilsImage {
         }
 
         return out.toByteArray()
-    }
-
-    fun recollectSlice(y: Int, x: Int, img: Array<IntArray>): ByteArray {
-        val slices = ByteArray(3) { 0 }
-        for ((i, yy) in (y until y + 24 step 8).withIndex()) {
-            var slice = 0
-            for (b in 0 until 8) {
-                val yyy = yy + b
-                if (yyy >= img.size) continue
-                val col = img[yyy][x]
-                if (shouldPrintColor(col)) {
-                    slice = slice or (1 shl (7 - b))
-                }
-            }
-            slices[i] = slice.toByte()
-        }
-        return slices
-    }
-
-    fun getPixelsSlow(image2: Bitmap, imageWidth: Int, imageHeight: Int): Array<IntArray> {
-        val image = resizeTheImageForPrinting(image2, imageWidth, imageHeight)
-        val width = image.width
-        val height = image.height
-        val result = Array(height) { IntArray(width) }
-        val flatPixels = IntArray(width * height)
-        image.getPixels(flatPixels, 0, width, 0, 0, width, height)
-        for (row in 0 until height) {
-            val offset = row * width
-            for (col in 0 until width) {
-                // Preserva o canal alpha original para transparências funcionarem corretamente
-                result[row][col] = flatPixels[offset + col]
-            }
-        }
-        return result
     }
 }

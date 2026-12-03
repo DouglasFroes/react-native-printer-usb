@@ -374,6 +374,7 @@ export default function App() {
       sendRawData({
         productId,
         text: `${commands.cash_drawer.cd_kick_2}\x19\xfa`,
+        appendNewLine: false,
       })
     );
 

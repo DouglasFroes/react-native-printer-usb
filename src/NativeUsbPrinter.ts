@@ -13,6 +13,12 @@ import { TurboModuleRegistry } from 'react-native';
 export type PrinterEngine = 'custom' | 'dantsu';
 
 export interface DantsuEngineOptions {
+  /**
+   * Identificador único de sessão USB (`UsbDevice.deviceId` retornado por `getList()`).
+   * Opcional: útil quando há duas ou mais impressoras idênticas (mesmo `productId`)
+   * conectadas simultaneamente ao mesmo aparelho.
+   */
+  deviceId?: number;
   engine?: PrinterEngine;
   /** Usado apenas quando engine: 'dantsu'. Padrão: 203. */
   printerDpi?: number;

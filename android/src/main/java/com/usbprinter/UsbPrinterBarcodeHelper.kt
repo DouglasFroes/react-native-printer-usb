@@ -17,6 +17,12 @@ object UsbPrinterBarcodeHelper {
         if (text.isEmpty()) {
             return UsbConnectionHelper.createErrorResponse("Texto do código de barras não pode ser vazio")
         }
+        // CODE128 Code Set B aceita apenas caracteres ASCII imprimíveis (0x20..0x7E)
+        if (text.any { it.code < 0x20 || it.code > 0x7E }) {
+            return UsbConnectionHelper.createErrorResponse(
+                "Código de barras CODE128 aceita apenas caracteres ASCII imprimíveis (sem acentos ou quebras de linha)"
+            )
+        }
 
         val width = (options.optInt("width") ?: 2).coerceIn(1, 6)
         val height = (options.optInt("height") ?: 100).coerceIn(1, 255)

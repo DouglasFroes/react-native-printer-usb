@@ -11,12 +11,19 @@ import com.facebook.react.module.annotations.ReactModule
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @ReactModule(name = UsbPrinterModule.NAME)
 class UsbPrinterModule(reactContext: ReactApplicationContext) :
   NativeUsbPrinterSpec(reactContext) {
 
   private val printerExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+  private val invalidated = AtomicBoolean(false)
+
+  init {
+    activeInstances.incrementAndGet()
+  }
 
   override fun getName(): String {
     return NAME
@@ -24,15 +31,19 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
 
   override fun invalidate() {
     super.invalidate()
+    if (!invalidated.compareAndSet(false, true)) return
+    val remaining = activeInstances.decrementAndGet().coerceAtLeast(0)
     try {
-      UsbConnectionHelper.closeAllConnections(unregisterReceiver = true)
-    } catch (_: Exception) {
-      // Ignorar erros ao fechar conexões do pool
-    }
-    try {
-      printerExecutor.shutdown()
+      printerExecutor.shutdownNow()
     } catch (_: Exception) {
       // Ignorar erros ao desligar o executor
+    }
+    if (remaining == 0) {
+      try {
+        UsbConnectionHelper.closeAllConnections(unregisterReceiver = true)
+      } catch (_: Exception) {
+        // Ignorar erros ao fechar conexões do pool
+      }
     }
   }
 
@@ -41,12 +52,16 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
       printerExecutor.execute {
         try {
           task()
-        } catch (e: Exception) {
-          Logger.logError(reactApplicationContext, NAME, errorPrefix, e)
-          promise.resolve(UsbConnectionHelper.createErrorResponse("$errorPrefix: ${e.localizedMessage}"))
+        } catch (t: Throwable) {
+          Logger.logError(reactApplicationContext, NAME, errorPrefix, t)
+          promise.resolve(
+            UsbConnectionHelper.createErrorResponse(
+              "$errorPrefix: ${t.localizedMessage ?: t.javaClass.simpleName}"
+            )
+          )
         }
       }
-    } catch (e: RejectedExecutionException) {
+    } catch (_: RejectedExecutionException) {
       promise.resolve(UsbConnectionHelper.createErrorResponse("Módulo de impressão finalizado. Tente novamente."))
     }
   }
@@ -86,8 +101,12 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
     return array
   }
 
-  private fun getCheckedDevice(productId: Double): UsbDevice? {
-    return UsbDevicePermissionChecker.checkDeviceAndPermission(reactApplicationContext, productId.toInt())
+  private fun getCheckedDevice(productId: Double, deviceId: Int? = null): UsbDevice? {
+    return UsbDevicePermissionChecker.checkDeviceAndPermission(
+      reactApplicationContext,
+      productId.toInt(),
+      deviceId
+    )
   }
 
   private fun getDeviceErrorMessage(): WritableMap {
@@ -107,7 +126,7 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
   override fun printText(options: ReadableMap, promise: Promise) {
     executeOnPrinterThread(promise, "Erro ao processar texto") {
       val productId = requireProductId(options, promise) ?: return@executeOnPrinterThread
-      val device = getCheckedDevice(productId)
+      val device = getCheckedDevice(productId, options.optInt("deviceId"))
       if (device == null) {
         promise.resolve(getDeviceErrorMessage())
         return@executeOnPrinterThread
@@ -132,7 +151,7 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
   override fun barCode(options: ReadableMap, promise: Promise) {
     executeOnPrinterThread(promise, "Erro ao processar código de barras") {
       val productId = requireProductId(options, promise) ?: return@executeOnPrinterThread
-      val device = getCheckedDevice(productId)
+      val device = getCheckedDevice(productId, options.optInt("deviceId"))
       if (device == null) {
         promise.resolve(getDeviceErrorMessage())
         return@executeOnPrinterThread
@@ -145,7 +164,7 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
   override fun qrCode(options: ReadableMap, promise: Promise) {
     executeOnPrinterThread(promise, "Erro ao processar QR Code") {
       val productId = requireProductId(options, promise) ?: return@executeOnPrinterThread
-      val device = getCheckedDevice(productId)
+      val device = getCheckedDevice(productId, options.optInt("deviceId"))
       if (device == null) {
         promise.resolve(getDeviceErrorMessage())
         return@executeOnPrinterThread
@@ -170,7 +189,7 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
   override fun printImageBase64(options: ReadableMap, promise: Promise) {
     executeOnPrinterThread(promise, "Erro ao processar imagem base64") {
       val productId = requireProductId(options, promise) ?: return@executeOnPrinterThread
-      val device = getCheckedDevice(productId)
+      val device = getCheckedDevice(productId, options.optInt("deviceId"))
       if (device == null) {
         promise.resolve(getDeviceErrorMessage())
         return@executeOnPrinterThread
@@ -183,7 +202,7 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
   override fun printImageUri(options: ReadableMap, promise: Promise) {
     executeOnPrinterThread(promise, "Erro ao processar imagem por URI") {
       val productId = requireProductId(options, promise) ?: return@executeOnPrinterThread
-      val device = getCheckedDevice(productId)
+      val device = getCheckedDevice(productId, options.optInt("deviceId"))
       if (device == null) {
         promise.resolve(getDeviceErrorMessage())
         return@executeOnPrinterThread
@@ -196,7 +215,7 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
   override fun printHtml(options: ReadableMap, promise: Promise) {
     executeOnPrinterThread(promise, "Erro ao processar HTML") {
       val productId = requireProductId(options, promise) ?: return@executeOnPrinterThread
-      val device = getCheckedDevice(productId)
+      val device = getCheckedDevice(productId, options.optInt("deviceId"))
       if (device == null) {
         promise.resolve(getDeviceErrorMessage())
         return@executeOnPrinterThread
@@ -224,11 +243,11 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
         try {
           val logs = Logger.getErrorLogs(reactApplicationContext)
           promise.resolve(logs)
-        } catch (e: Exception) {
-          promise.reject("LOGGER_ERROR", e.localizedMessage)
+        } catch (t: Throwable) {
+          promise.reject("LOGGER_ERROR", t.localizedMessage ?: t.javaClass.simpleName)
         }
       }
-    } catch (e: RejectedExecutionException) {
+    } catch (_: RejectedExecutionException) {
       promise.reject("LOGGER_ERROR", "Módulo finalizado")
     }
   }
@@ -239,16 +258,17 @@ class UsbPrinterModule(reactContext: ReactApplicationContext) :
         try {
           val success = Logger.clearErrorLogs(reactApplicationContext)
           promise.resolve(success)
-        } catch (e: Exception) {
-          promise.reject("LOGGER_ERROR", e.localizedMessage)
+        } catch (t: Throwable) {
+          promise.reject("LOGGER_ERROR", t.localizedMessage ?: t.javaClass.simpleName)
         }
       }
-    } catch (e: RejectedExecutionException) {
+    } catch (_: RejectedExecutionException) {
       promise.reject("LOGGER_ERROR", "Módulo finalizado")
     }
   }
 
   companion object {
     const val NAME = "UsbPrinter"
+    private val activeInstances = AtomicInteger(0)
   }
 }

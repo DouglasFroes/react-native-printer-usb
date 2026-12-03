@@ -10,6 +10,8 @@ import android.util.Log
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableMap
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -17,6 +19,8 @@ object UsbPrinterImageHelper {
     private const val TAG = "UsbPrinterImageHelper"
     private const val HTTP_CONNECT_TIMEOUT_MS = 10_000
     private const val HTTP_READ_TIMEOUT_MS = 15_000
+    // Limite de 10 MB para evitar downloads gigantes ou OOM em terminais POS
+    private const val MAX_IMAGE_DOWNLOAD_BYTES = 10 * 1024 * 1024
 
     private fun stripBase64DataUriPrefix(raw: String): String {
         val trimmed = raw.trim()
@@ -26,6 +30,59 @@ object UsbPrinterImageHelper {
         } else {
             trimmed
         }
+    }
+
+    private fun resolveTargetWidthPx(pageWidthMm: Int?): Int {
+        return if (pageWidthMm != null && pageWidthMm > 0) {
+            UtilsImage.pageWidthMmToDots(pageWidthMm)
+        } else {
+            UtilsImage.DEFAULT_MAX_WIDTH_PX
+        }
+    }
+
+    /**
+     * Calcula uma potência de 2 para `BitmapFactory.Options.inSampleSize` de forma a evitar
+     * decodificar fotos de alta resolução (ex: 4000x3000) em tamanho real na RAM antes de
+     * reduzir para a largura da impressora térmica (384px ou 576px).
+     */
+    private fun calculateInSampleSize(srcWidth: Int, targetWidth: Int): Int {
+        var inSampleSize = 1
+        if (srcWidth > targetWidth && targetWidth > 0) {
+            while ((srcWidth / (inSampleSize * 2)) >= targetWidth) {
+                inSampleSize *= 2
+            }
+        }
+        return inSampleSize
+    }
+
+    private fun decodeBytesSafely(imageBytes: ByteArray, pageWidthMm: Int?): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return null
+        }
+
+        val targetWidth = resolveTargetWidthPx(pageWidthMm)
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = calculateInSampleSize(bounds.outWidth, targetWidth)
+        }
+        return BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, decodeOpts)
+    }
+
+    private fun readStreamWithLimit(stream: InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) {
+                return null
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
     }
 
     private fun scaleBitmapForPrinter(bitmap: Bitmap, pageWidthMm: Int?): Bitmap {
@@ -55,15 +112,15 @@ object UsbPrinterImageHelper {
             val pageWidthMm = options.optInt("pageWidth")
             val cleanBase64 = stripBase64DataUriPrefix(base64Raw)
             val imageBytes = Base64.decode(cleanBase64, Base64.DEFAULT)
-            decoded = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+            decoded = decodeBytesSafely(imageBytes, pageWidthMm)
             if (decoded == null) {
                 return UsbConnectionHelper.createErrorResponse("Não foi possível decodificar a imagem base64.")
             }
             scaled = scaleBitmapForPrinter(decoded, pageWidthMm)
             printBitmap(context, options, scaled, device, align)
-        } catch (e: Exception) {
-            Logger.logError(context, TAG, "Erro ao decodificar imagem base64", e)
-            UsbConnectionHelper.createErrorResponse("Erro ao decodificar imagem base64: ${e.localizedMessage}")
+        } catch (t: Throwable) {
+            Logger.logError(context, TAG, "Erro ao decodificar imagem base64", t)
+            UsbConnectionHelper.createErrorResponse("Erro ao decodificar imagem base64: ${t.localizedMessage ?: t.javaClass.simpleName}")
         } finally {
             if (scaled != null && scaled !== decoded && !scaled.isRecycled) {
                 scaled.recycle()
@@ -75,20 +132,20 @@ object UsbPrinterImageHelper {
     }
 
     /**
-     * Imprime uma imagem a partir de uma URI (http://, https://, content:// ou file://).
+     * Imprime uma imagem a partir de uma URI (http://, https://, content://, file:// ou caminho local).
      */
     fun printImageUri(context: Context, options: ReadableMap, device: UsbDevice): WritableMap {
         var decoded: Bitmap? = null
         var scaled: Bitmap? = null
         return try {
-            val imageUri = options.optString("imageUri") ?: ""
+            val imageUri = options.optString("imageUri")?.trim() ?: ""
             if (imageUri.isBlank()) {
                 return UsbConnectionHelper.createErrorResponse("URI da imagem vazia.")
             }
             val align = options.optString("align")
             val pageWidthMm = options.optInt("pageWidth")
 
-            decoded = when {
+            val imageBytes: ByteArray? = when {
                 imageUri.startsWith("https://", ignoreCase = true) ||
                     imageUri.startsWith("http://", ignoreCase = true) -> {
                     val url = URL(imageUri)
@@ -103,30 +160,50 @@ object UsbPrinterImageHelper {
                         if (code !in 200..299) {
                             return UsbConnectionHelper.createErrorResponse("Erro HTTP $code ao baixar imagem.")
                         }
+                        if (conn.contentLengthLong > MAX_IMAGE_DOWNLOAD_BYTES) {
+                            return UsbConnectionHelper.createErrorResponse("Imagem excede o tamanho máximo permitido de 10 MB.")
+                        }
                         conn.inputStream.use { stream ->
-                            BitmapFactory.decodeStream(stream)
+                            readStreamWithLimit(stream, MAX_IMAGE_DOWNLOAD_BYTES)
+                                ?: return UsbConnectionHelper.createErrorResponse("Imagem excede o tamanho máximo permitido de 10 MB.")
                         }
                     } finally {
                         conn.disconnect()
                     }
                 }
+                imageUri.startsWith("/") -> {
+                    val file = File(imageUri)
+                    if (!file.exists()) {
+                        return UsbConnectionHelper.createErrorResponse("Arquivo de imagem não encontrado.")
+                    }
+                    if (file.length() > MAX_IMAGE_DOWNLOAD_BYTES) {
+                        return UsbConnectionHelper.createErrorResponse("Imagem excede o tamanho máximo permitido de 10 MB.")
+                    }
+                    file.readBytes()
+                }
                 else -> {
                     val uri = Uri.parse(imageUri)
                     context.contentResolver.openInputStream(uri)?.use { stream ->
-                        BitmapFactory.decodeStream(stream)
+                        readStreamWithLimit(stream, MAX_IMAGE_DOWNLOAD_BYTES)
+                            ?: return UsbConnectionHelper.createErrorResponse("Imagem excede o tamanho máximo permitido de 10 MB.")
                     }
                 }
             }
 
-            if (decoded == null) {
+            if (imageBytes == null || imageBytes.isEmpty()) {
                 return UsbConnectionHelper.createErrorResponse("Não foi possível carregar a imagem da URI.")
+            }
+
+            decoded = decodeBytesSafely(imageBytes, pageWidthMm)
+            if (decoded == null) {
+                return UsbConnectionHelper.createErrorResponse("Não foi possível decodificar a imagem da URI.")
             }
 
             scaled = scaleBitmapForPrinter(decoded, pageWidthMm)
             printBitmap(context, options, scaled, device, align)
-        } catch (e: Exception) {
-            Logger.logError(context, TAG, "Erro ao carregar imagem da URI", e)
-            UsbConnectionHelper.createErrorResponse("Erro ao carregar imagem da URI: ${e.localizedMessage}")
+        } catch (t: Throwable) {
+            Logger.logError(context, TAG, "Erro ao carregar imagem da URI", t)
+            UsbConnectionHelper.createErrorResponse("Erro ao carregar imagem da URI: ${t.localizedMessage ?: t.javaClass.simpleName}")
         } finally {
             if (scaled != null && scaled !== decoded && !scaled.isRecycled) {
                 scaled.recycle()
@@ -188,9 +265,9 @@ object UsbPrinterImageHelper {
             } else {
                 UsbConnectionHelper.createErrorResponse("Falha ao conectar ou enviar os dados da imagem.")
             }
-        } catch (e: Exception) {
-            Logger.logError(context, TAG, "Error printing image", e)
-            UsbConnectionHelper.createErrorResponse("Erro ao imprimir imagem: ${e.localizedMessage}")
+        } catch (t: Throwable) {
+            Logger.logError(context, TAG, "Error printing image", t)
+            UsbConnectionHelper.createErrorResponse("Erro ao imprimir imagem: ${t.localizedMessage ?: t.javaClass.simpleName}")
         }
     }
 }

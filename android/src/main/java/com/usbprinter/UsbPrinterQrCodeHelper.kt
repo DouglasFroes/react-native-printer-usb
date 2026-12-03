@@ -8,6 +8,8 @@ import com.facebook.react.bridge.WritableMap
 
 object UsbPrinterQrCodeHelper {
     private const val TAG = "UsbPrinterQrCodeHelper"
+    // Limite máximo de payload em modo byte para QR Code Model 2 ECC M
+    private const val MAX_QR_PAYLOAD_BYTES = 2331
 
     fun printQrCode(context: Context, options: ReadableMap, device: UsbDevice): WritableMap {
         val engine = options.optString("engine") ?: "custom"
@@ -36,6 +38,11 @@ object UsbPrinterQrCodeHelper {
 
             // Configuração do QR Code
             val textBytes = text.toByteArray(Charsets.UTF_8)
+            if (textBytes.size > MAX_QR_PAYLOAD_BYTES) {
+                return UsbConnectionHelper.createErrorResponse(
+                    "Texto do QR Code excede o limite máximo de $MAX_QR_PAYLOAD_BYTES bytes (${textBytes.size} bytes enviados)"
+                )
+            }
             val storeLen = textBytes.size + 3
             val pL = (storeLen and 0xFF).toByte()
             val pH = ((storeLen shr 8) and 0xFF).toByte()

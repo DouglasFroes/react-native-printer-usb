@@ -82,6 +82,7 @@ export interface UsbDeviceInfo {
 }
 
 export interface DantsuEngineOptions {
+  deviceId?: number;             // optional UsbDevice.deviceId to disambiguate identical printers
   engine?: PrinterEngine;        // default: 'custom'
   printerDpi?: number;           // dantsu only, default: 203
   printerWidthMm?: number;       // dantsu only, default: 48 (58mm); use 72 for 80mm
@@ -140,11 +141,13 @@ export interface PrintHtmlOptions extends DantsuEngineOptions {
 }
 
 export interface PrinterOptionsRawData {
-  text: string;         // ESC/POS raw string; bytes 0x00..0xFF preserved, accents stripped
+  text: string;           // ESC/POS raw string; ESC/POS command parameter bytes preserved
   productId: number;
-  beep?: boolean;       // appends ESC B 3 1
-  cut?: boolean;        // appends ESC d (3 or 5) + GS V 1
-  tailingLine?: boolean;// appends 3 LF (or uses ESC d 5 when cut=true)
+  beep?: boolean;         // appends ESC B 3 1
+  cut?: boolean;          // appends ESC d (3 or 5) + GS V 1
+  tailingLine?: boolean;  // appends 3 LF (or uses ESC d 5 when cut=true)
+  stripAccents?: boolean; // default: true (set false for arbitrary binary payloads)
+  appendNewLine?: boolean;// default: true (set false for control commands like cash drawer)
 }
 ```
 
@@ -171,9 +174,9 @@ export interface PrinterOptionsRawData {
 ```ts
 import { commands } from 'react-native-printer-usb';
 
-commands.horizontal_line.hr_58mm   // 34 '=' chars
-commands.horizontal_line.hr2_58mm  // 34 '*' chars
-commands.horizontal_line.hr3_58mm  // 34 '-' chars
+commands.horizontal_line.hr_58mm   // 32 '=' chars
+commands.horizontal_line.hr2_58mm  // 32 '*' chars
+commands.horizontal_line.hr3_58mm  // 32 '-' chars
 commands.horizontal_line.hr_80mm   // 48 '=' chars
 commands.horizontal_line.hr2_80mm  // 48 '*' chars
 commands.horizontal_line.hr3_80mm  // 48 '-' chars
@@ -264,6 +267,7 @@ export async function openCashDrawer(productId: number) {
   return sendRawData({
     productId,
     text: `${commands.cash_drawer.cd_kick_2}\x19\xfa`,
+    appendNewLine: false,
   });
 }
 ```

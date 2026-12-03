@@ -3,6 +3,93 @@
 /* eslint-disable no-bitwise */
 
 /**
+ * Remove diacríticos apenas de texto comum, preservando intactos os bytes de
+ * parâmetros binários de comandos ESC/POS (ex: ESC p m t1 t2 com \xfa = 250ms,
+ * GS ! n, GS V m, ESC ! n, ESC t n, ESC d n, ESC B n t, etc.).
+ */
+function stripAccentsPreservingEscPos(input: string): string {
+  const out: string[] = [];
+  let i = 0;
+  const len = input.length;
+
+  while (i < len) {
+    const b0 = input.charCodeAt(i);
+
+    // Sequências ESC (0x1B) com parâmetros binários de tamanho fixo
+    if (b0 === 0x1b && i + 1 < len) {
+      const b1 = input.charCodeAt(i + 1);
+      let paramBytes = 0;
+      if (b1 === 0x70) {
+        // ESC p m t1 t2 (pulso de gaveta)
+        paramBytes = 3;
+      } else if (b1 === 0x42 || b1 === 0x3f) {
+        // ESC B n t (beep), ESC ? n m (hw_reset)
+        paramBytes = 2;
+      } else if (
+        b1 === 0x21 || // ESC ! n
+        b1 === 0x2d || // ESC - n
+        b1 === 0x33 || // ESC 3 n
+        b1 === 0x3d || // ESC = n
+        b1 === 0x45 || // ESC E n
+        b1 === 0x4d || // ESC M n
+        b1 === 0x51 || // ESC Q n
+        b1 === 0x61 || // ESC a n
+        b1 === 0x64 || // ESC d n
+        b1 === 0x6c || // ESC l n
+        b1 === 0x74 // ESC t n
+      ) {
+        paramBytes = 1;
+      }
+
+      if (paramBytes > 0) {
+        const end = Math.min(len, i + 2 + paramBytes);
+        out.push(input.slice(i, end));
+        i = end;
+        continue;
+      }
+    }
+
+    // Sequências GS (0x1D) com parâmetros binários de tamanho fixo
+    if (b0 === 0x1d && i + 1 < len) {
+      const b1 = input.charCodeAt(i + 1);
+      if (b1 === 0x56 && i + 2 < len) {
+        // GS V m (1 byte) ou GS V 65/66 n (2 bytes)
+        const m = input.charCodeAt(i + 2);
+        const extra = m === 0x41 || m === 0x42 ? 2 : 1;
+        const end = Math.min(len, i + 2 + extra);
+        out.push(input.slice(i, end));
+        i = end;
+        continue;
+      }
+      if (
+        b1 === 0x21 || // GS ! n
+        b1 === 0x48 || // GS H n
+        b1 === 0x66 || // GS f n
+        b1 === 0x68 || // GS h n
+        b1 === 0x77 // GS w n
+      ) {
+        const end = Math.min(len, i + 3);
+        out.push(input.slice(i, end));
+        i = end;
+        continue;
+      }
+    }
+
+    // Caractere comum: remove diacríticos somente se for letra Unicode acentuada
+    const ch = input[i]!;
+    if (b0 >= 0x80) {
+      const stripped = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      out.push(stripped);
+    } else {
+      out.push(ch);
+    }
+    i++;
+  }
+
+  return out.join('');
+}
+
+/**
  * Converte string de comandos/texto para Uint8Array preservando integralmente
  * bytes brutos (0x00..0xFF), sem corromper bytes >= 0x80 com codificação UTF-8.
  */
@@ -36,12 +123,6 @@ class SimpleBufferHelper {
     }
     return out;
   }
-}
-
-function removerCaracteresEspeciais(texto: string): string {
-  return texto
-    .normalize('NFD') // Decompõe caracteres acentuados em base + diacrítico
-    .replace(/[\u0300-\u036f]/g, ''); // Remove os diacríticos
 }
 
 type BufferLikeConstructor = {
@@ -87,12 +168,26 @@ export interface PrinterOptions {
   beep?: boolean;
   cut?: boolean;
   tailingLine?: boolean;
+  /**
+   * Remove diacríticos de texto acentuado preservando parâmetros de comandos ESC/POS.
+   * Defina como `false` para enviar payloads binários arbitrários sem qualquer alteração.
+   * Padrão: `true`.
+   */
+  stripAccents?: boolean;
+  /**
+   * Anexa `\n` (0x0A) ao final do texto enviado. Defina como `false` para comandos
+   * puros de controle (ex: abertura de gaveta) que não devem avançar papel.
+   * Padrão: `true`.
+   */
+  appendNewLine?: boolean;
 }
 
 const defaultOptions: Required<PrinterOptions> = {
   beep: false,
   cut: false,
   tailingLine: false,
+  stripAccents: true,
+  appendNewLine: true,
 };
 
 export function textTo64Buffer(
@@ -100,12 +195,13 @@ export function textTo64Buffer(
   opts: PrinterOptions = {}
 ): string {
   const options = { ...defaultOptions, ...opts };
-  const fixAndroid = '\n';
   const bufferHelper = new SimpleBufferHelper();
 
-  // Remove diacríticos de texto acentuado mantendo bytes ESC/POS intactos
-  const text = removerCaracteresEspeciais(text1);
-  bufferHelper.concat(encodeRawStringToBytes(text + fixAndroid));
+  const processed = options.stripAccents
+    ? stripAccentsPreservingEscPos(text1)
+    : text1;
+  const finalPayload = options.appendNewLine ? processed + '\n' : processed;
+  bufferHelper.concat(encodeRawStringToBytes(finalPayload));
 
   if (options.beep) {
     bufferHelper.concat(new Uint8Array([0x1b, 0x42, 0x03, 0x01]));

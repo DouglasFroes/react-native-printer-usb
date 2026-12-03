@@ -20,7 +20,11 @@ object UsbDevicePermissionChecker {
     private const val POLL_INTERVAL_MS = 500L
     private val requestCodeCounter = AtomicInteger(1000)
 
-    fun checkDeviceAndPermission(context: Context, productId: Int): UsbDevice? {
+    fun checkDeviceAndPermission(
+        context: Context,
+        productId: Int,
+        deviceId: Int? = null
+    ): UsbDevice? {
         val usbManager = UsbDeviceHelper.getUsbManager(context)
         if (usbManager == null) {
             Logger.logError(context, TAG, "UsbManager indisponível neste aparelho (USB Host não suportado ou restrito)")
@@ -28,10 +32,19 @@ object UsbDevicePermissionChecker {
         }
 
         val devices = UsbDeviceHelper.getConnectedUsbDevices(context)
-        val device = devices.firstOrNull { it.productId == productId }
+        val device = if (deviceId != null) {
+            devices.firstOrNull { it.deviceId == deviceId && it.productId == productId }
+                ?: devices.firstOrNull { it.deviceId == deviceId }
+        } else {
+            devices.firstOrNull { it.productId == productId }
+        }
         if (device == null) {
-            val available = devices.joinToString(", ") { "pid=${it.productId}/vid=${it.vendorId}" }
-            Logger.logError(context, TAG, "Dispositivo com productId=$productId não encontrado. Conectados: [$available]")
+            val available = devices.joinToString(", ") { "deviceId=${it.deviceId}/pid=${it.productId}/vid=${it.vendorId}" }
+            Logger.logError(
+                context,
+                TAG,
+                "Dispositivo (productId=$productId${if (deviceId != null) ", deviceId=$deviceId" else ""}) não encontrado. Conectados: [$available]"
+            )
             return null
         }
 

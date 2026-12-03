@@ -7,11 +7,11 @@
  * Includes helpers for text sizing and horizontal rules.
  */
 
-/** Horizontal line patterns for receipts */
+/** Horizontal line patterns for receipts (32 chars for 58mm, 48 chars for 80mm) */
 export const horizontal_line = {
-  hr_58mm: '==================================',
-  hr2_58mm: '**********************************',
-  hr3_58mm: '----------------------------------',
+  hr_58mm: '================================',
+  hr2_58mm: '********************************',
+  hr3_58mm: '--------------------------------',
   hr_80mm: '================================================',
   hr2_80mm: '************************************************',
   hr3_80mm: '------------------------------------------------',
@@ -81,7 +81,7 @@ export const paper = {
 /** Text format commands and helpers */
 export const text_format = {
   /** Normal text */
-  txt_normal: '\x1b\x21\x06',
+  txt_normal: '\x1b\x21\x00',
   /** Small text */
   txt_small: '\x1b\x21\x01',
   txt_large: '\x1b\x21\x08',
@@ -101,6 +101,7 @@ export const text_format = {
     if (width < 1 || width > 8 || height < 1 || height > 8) {
       throw new Error('Width and height must be between 1 and 8');
     }
+    // eslint-disable-next-line no-bitwise
     const sizeDec = ((width - 1) << 4) | (height - 1);
     return '\x1d\x21' + String.fromCharCode(sizeDec);
   },

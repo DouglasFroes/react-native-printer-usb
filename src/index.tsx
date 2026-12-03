@@ -32,6 +32,10 @@ export interface PrinterOptionsRawData {
   beep?: boolean;
   cut?: boolean;
   tailingLine?: boolean;
+  /** Remove diacríticos preservando comandos ESC/POS. Defina `false` para bytes 100% puros. Padrão: `true`. */
+  stripAccents?: boolean;
+  /** Anexa `\n` ao final. Defina `false` para comandos de controle (ex: gaveta). Padrão: `true`. */
+  appendNewLine?: boolean;
 }
 
 export function getList(): UsbDeviceInfo[] {
@@ -69,6 +73,8 @@ export async function sendRawData(
       beep: data.beep,
       cut: data.cut,
       tailingLine: data.tailingLine,
+      stripAccents: data.stripAccents,
+      appendNewLine: data.appendNewLine,
     }),
     data.productId
   );

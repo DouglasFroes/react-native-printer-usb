@@ -152,8 +152,10 @@ const FUNCTION_DOCS = {
       beep: 'boolean (optional) — Appends ESC B 3 1.',
       cut: 'boolean (optional) — Appends ESC d + GS V 1.',
       tailingLine: 'boolean (optional) — Appends 3 LF (or uses ESC d 5 with cut).',
+      stripAccents: 'boolean (optional, default: true) — Strips diacritics from text while preserving ESC/POS command parameter bytes. Set false for arbitrary raw binary payloads.',
+      appendNewLine: 'boolean (optional, default: true) — Appends \\n. Set false for control-only commands like opening a cash drawer.',
     },
-    example: `import { sendRawData, commands } from 'react-native-printer-usb';\n// Open cash drawer (pin 2):\nawait sendRawData({ productId, text: commands.cash_drawer.cd_kick_2 + '\\x19\\xfa' });`,
+    example: `import { sendRawData, commands } from 'react-native-printer-usb';\n// Open cash drawer (pin 2):\nawait sendRawData({ productId, text: commands.cash_drawer.cd_kick_2 + '\\x19\\xfa', appendNewLine: false });`,
   },
   printImageBase64: {
     signature:
@@ -455,6 +457,7 @@ ${
   return sendRawData({
     productId,
     text: \`\${commands.cash_drawer.cd_kick_2}\\x19\\xfa\`,
+    appendNewLine: false,
   });
 }
 `);
