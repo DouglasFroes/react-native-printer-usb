@@ -1,6 +1,6 @@
 # react-native-printer-usb (v2.0.0) — Complete AI / LLM Reference
 
-> React Native TurboModule for printing on USB thermal printers (ESC/POS) on Android (API 24+ / Android 7–15+). iOS compiles safely with TurboModule stubs returning `{ success: false }`.
+> React Native TurboModule (Android-only, API 24+ / Android 7–16+, React Native 0.76–0.88+) for printing on USB thermal printers (ESC/POS).
 
 ## Installation & Android Setup
 

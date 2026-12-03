@@ -75,7 +75,7 @@ const FUNCTION_DOCS = {
     signature: 'getList(): UsbDeviceInfo[]',
     async: false,
     description:
-      'Synchronously lists all connected USB devices visible to Android UsbManager. Returns [] on iOS or devices without USB Host.',
+      'Synchronously lists all connected USB devices visible to Android UsbManager. Returns [] on devices without USB Host.',
     returns:
       'Array of { deviceName, deviceId, vendorId, productId, manufacturerName?, productName? }. Note: serialNumber is NOT present.',
     example: `import { getList } from 'react-native-printer-usb';\nconst devices = getList();\nconst productId = devices[0]?.productId;`,

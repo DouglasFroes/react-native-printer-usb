@@ -1,4 +1,7 @@
 {
   "extends": "./tsconfig",
-  "exclude": ["example", "lib"]
+  "compilerOptions": {
+    "types": []
+  },
+  "exclude": ["example", "lib", "src/__tests__"]
 }

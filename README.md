@@ -44,8 +44,8 @@ Supports formatted text, international codepages, images (Base64 / URL / local U
 
 | Platform | Status | Details |
 | --- | --- | --- |
-| **Android** | Full support (API 24+ / Android 7–15+) | React Native New Architecture (TurboModule) & Bridge compatible. Uses Android `UsbManager` host APIs. |
-| **iOS** | Safe stub | Compiles cleanly under React Native TurboModule Codegen; `getList()` returns `[]` and print methods resolve `{ success: false, message: '...' }`. |
+| **Android** | Full support (API 24+ / Android 7–16+) | React Native New Architecture (TurboModule, RN 0.76–0.88+). Uses Android `UsbManager` host APIs. |
+| **iOS** | Not supported | This library is Android-only. |
 
 ---
 

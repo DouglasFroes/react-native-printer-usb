@@ -44,9 +44,15 @@ function removerCaracteresEspeciais(texto: string): string {
     .replace(/[\u0300-\u036f]/g, ''); // Remove os diacríticos
 }
 
+type BufferLikeConstructor = {
+  from(data: Uint8Array): { toString(encoding: 'base64'): string };
+};
+
 function uint8ToBase64(uint8: Uint8Array): string {
-  if (typeof Buffer !== 'undefined') {
-    return Buffer.from(uint8).toString('base64');
+  const GlobalBuffer = (globalThis as { Buffer?: BufferLikeConstructor })
+    .Buffer;
+  if (GlobalBuffer) {
+    return GlobalBuffer.from(uint8).toString('base64');
   }
   const chars =
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
