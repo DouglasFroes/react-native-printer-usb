@@ -1,6 +1,6 @@
 {
   "name": "react-native-printer-usb",
-  "version": "2.0.1",
+  "version": "2.2.1",
   "description": "React Native TurboModule for printing on USB thermal printers (ESC/POS) on Android — text, images, HTML, barcodes, QR codes, raw commands, and DantSu engine",
   "main": "./lib/module/index.js",
   "types": "./lib/typescript/src/index.d.ts",
