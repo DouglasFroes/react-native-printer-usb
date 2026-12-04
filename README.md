@@ -1,5 +1,11 @@
 # react-native-printer-usb
 
+[![npm version](https://img.shields.io/npm/v/react-native-printer-usb.svg)](https://www.npmjs.com/package/react-native-printer-usb)
+[![npm downloads](https://img.shields.io/npm/dm/react-native-printer-usb.svg)](https://www.npmjs.com/package/react-native-printer-usb)
+[![platform](https://img.shields.io/badge/platform-Android-brightgreen.svg)](https://github.com/DouglasFroes/react-native-printer-usb)
+[![architecture](https://img.shields.io/badge/React%20Native-New%20Architecture%20(TurboModule)-blue.svg)](https://github.com/DouglasFroes/react-native-printer-usb)
+[![license](https://img.shields.io/npm/l/react-native-printer-usb.svg)](https://github.com/DouglasFroes/react-native-printer-usb/blob/main/LICENSE)
+
 React Native TurboModule for printing on **USB thermal printers (ESC/POS)** on Android — designed for POS terminals, tablets, and smartphones connected via USB OTG or built-in USB ports.
 
 Supports formatted text, international codepages, images (Base64 / URL / local URI with PNG transparency), HTML-to-receipt rendering, CODE128 barcodes, QR codes, raw ESC/POS commands, paper cut, beep, hardware recovery reset, persistent diagnostics logging, and an optional third-party printing engine (**DantSu**).
