@@ -131,8 +131,7 @@
       "tagName": "v${version}"
     },
     "npm": {
-      "publish": true,
-      "skipChecks": true
+      "publish": true
     },
     "github": {
       "release": true
